@@ -44,9 +44,7 @@ const steps = computed(() => pipelineSteps(props.phase).map((step) => ({ ...step
             :is="step.icon"
             :stroke-width="2.25"
             class="relative"
-            :class="
-              step.state === 'current' ? 'size-5 text-white max-sm:size-4 dark:text-bg' : 'size-3.5 max-sm:size-3'
-            "
+            :class="step.state === 'current' ? 'size-5 text-on-fill max-sm:size-4' : 'size-3.5 max-sm:size-3'"
           />
         </span>
         <span class="h-0.5 flex-1 bg-idle" :class="{ invisible: i === steps.length - 1 }" />
