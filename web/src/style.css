@@ -3,46 +3,28 @@
 @import "@ui-sdk/core/web.css" layer(components);
 
 @theme {
-  --color-canvas: #f3f3f5;
-  --color-bg: #fbfbfc;
-  --color-surface: #ffffff;
-  --color-ink: #1b1c1f;
-  --color-muted: #6b6f76;
-  --color-line: #e4e4e8;
+  --color-canvas: light-dark(#f3f3f5, #08090a);
+  --color-bg: light-dark(#fbfbfc, #0f1011);
+  --color-surface: light-dark(#ffffff, #151618);
+  --color-ink: light-dark(#1b1c1f, #f7f8f8);
+  --color-muted: light-dark(#6b6f76, #8a8f98);
+  --color-line: light-dark(#e4e4e8, #23252a);
   --color-brand: #5e6ad2;
-  --color-run: #4f5cf0;
-  --color-wrap: #f08a00;
+  --color-run: light-dark(#4f5cf0, #6080ff);
+  --color-wrap: light-dark(#f08a00, #f2c94c);
   --color-focus: var(--color-run);
-  --color-ok: #10b26c;
-  --color-bad: #f03e3e;
-  --color-halt: #7d838d;
-  --color-you: #0aa6c9;
-  --color-merged: #7c3aed;
-  --color-idle: #dcdde1;
+  --color-ok: light-dark(#10b26c, #4cb782);
+  --color-bad: light-dark(#f03e3e, #eb5757);
+  --color-halt: light-dark(#7d838d, #95a2b3);
+  --color-you: light-dark(#0aa6c9, #26b5ce);
+  --color-merged: light-dark(#7c3aed, #a371f7);
+  --color-idle: light-dark(#dcdde1, #2c2e33);
+  --color-on-fill: light-dark(#ffffff, #0f1011);
 
   --font-sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 
   --ease-out-quint: cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-canvas: #08090a;
-    --color-bg: #0f1011;
-    --color-surface: #151618;
-    --color-ink: #f7f8f8;
-    --color-muted: #8a8f98;
-    --color-line: #23252a;
-    --color-run: #6080ff;
-    --color-wrap: #f2c94c;
-    --color-ok: #4cb782;
-    --color-bad: #eb5757;
-    --color-halt: #95a2b3;
-    --color-you: #26b5ce;
-    --color-merged: #a371f7;
-    --color-idle: #2c2e33;
-  }
 }
 
 @layer base {
