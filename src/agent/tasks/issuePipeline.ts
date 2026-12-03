@@ -440,7 +440,7 @@ export function createIssuePipeline(deps: PipelineDeps) {
         const item = (await tx.doc(IssueNotes, rt.conversationId)).items.find(({ id }) => id === note.id);
         if (!item) return undefined;
 
-        ids.push(await conversation.submit(tx, draft));
+        ids.push(await conversation.admit(tx, draft));
         item.deliveredAt = new Date().toISOString();
 
         return undefined;
