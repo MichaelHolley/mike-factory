@@ -9,21 +9,21 @@
     "typecheck": "vue-tsc --noEmit"
   },
   "dependencies": {
-    "@lucide/vue": "^1.84.0",
+    "@lucide/vue": "^1.88.0",
     "@tanstack/charts": "^1.5.0",
-    "@ui-sdk/core": "^0.1.0-beta.20",
-    "@ui-sdk/vue": "^0.1.0-beta.20",
+    "@ui-sdk/core": "^0.1.0-beta.24",
+    "@ui-sdk/vue": "^0.1.0-beta.24",
     "markdown-it": "^15.0.3",
-    "vue": "^3.5.46",
-    "vue-router": "^5.5.3"
+    "vue": "^3.5.47",
+    "vue-router": "^5.6.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@types/markdown-it": "^14.2.0",
-    "@vitejs/plugin-vue": "^6.0.11",
+    "@vitejs/plugin-vue": "^6.1.1",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3",
-    "vite": "^8.4.0",
-    "vue-tsc": "^3.3.14"
+    "vite": "^8.4.1",
+    "vue-tsc": "^3.4.0"
   }
 }
