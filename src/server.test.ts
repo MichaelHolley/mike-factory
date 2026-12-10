@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { AuthConfig } from "./auth.ts";
 import type { IssueService } from "./contracts.ts";
 import type { IssuePhase, RunStatus } from "./runStatus.ts";
 import type { WebhookConfig } from "./github/webhooks.ts";
@@ -11,7 +12,7 @@ import { createServer } from "./server.ts";
 const secret = "test-secret";
 const config: WebhookConfig = { owner: "acme", allowedSenderIds: [42] };
 
-function setup(uiDir = join(tmpdir(), "mike-factory-no-such-ui"), proxySecret?: string) {
+function setup(uiDir = join(tmpdir(), "mike-factory-no-such-ui"), auth?: AuthConfig) {
   const listeners = new Set<() => void>();
   const subscribe = (listener: () => void) => {
     listeners.add(listener);
@@ -37,7 +38,7 @@ function setup(uiDir = join(tmpdir(), "mike-factory-no-such-ui"), proxySecret?: 
     service,
     webhook: { config, secret },
     log,
-    proxySecret,
+    auth,
     uiDir,
     shutdownSignal: shutdown.signal,
   });
@@ -322,12 +323,16 @@ describe("webhook server", () => {
     });
   });
 
-  it("with a proxy secret, rejects requests that don't carry it, except the webhook", async () => {
-    const { app, post } = setup(undefined, "proxy-secret");
-    const status = (headers?: Record<string, string>) => app.request("/status", { headers });
-    expect((await status()).status).toBe(401);
-    expect((await status({ "x-proxy-secret": "proxy-secre" })).status).toBe(401);
-    expect((await status({ "x-proxy-secret": "proxy-secret" })).status).toBe(200);
+  it("with auth, rejects signed-out requests, except the webhook", async () => {
+    const { app, post } = setup(undefined, {
+      clientId: "client",
+      publicUrl: "https://factory.example.com",
+      sessionKey: "key",
+      allowedUserIds: [42],
+      signIn: async () => ({ id: 42, login: "mike" }),
+    });
+
+    expect((await app.request("/status")).status).toBe(401);
     expect((await post(42)).status).toBe(202);
   });
 

@@ -11,7 +11,9 @@ import { openAgentHarness } from "./agent/harness.ts";
 import { loadSkills, SKILLS_DIR } from "./agent/extensions/skills.ts";
 import { DEFAULT_MAX_CONCURRENT } from "./agent/tasks/issuePipeline.ts";
 import { loadFactoryConfig } from "./config.ts";
+import { sessionKey } from "./auth.ts";
 import { createGitHubClient } from "./github/app.ts";
+import { createGitHubSignIn } from "./github/oauth.ts";
 import { createWorktrees } from "./git/worktrees.ts";
 import { openWorkspace } from "./runner.ts";
 import { createServer } from "./server.ts";
@@ -62,7 +64,9 @@ async function main() {
   if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1)
     throw new Error("MAX_CONCURRENT must be a positive integer");
 
-  const publicUrl = process.env.PUBLIC_URL?.replace(/\/+$/, "") || undefined;
+  const publicUrl = process.env.PUBLIC_URL?.replace(/\/+$/, "");
+  if (!publicUrl) throw new Error("PUBLIC_URL is required");
+
   const branchModelId = process.env.BRANCH_MODEL || DEFAULT_BRANCH_MODEL;
 
   const secrets = takeSecrets();
@@ -77,8 +81,6 @@ async function main() {
   const workspace = await openWorkspace({ runnerHost, dataDir, gitIdentity: await github.botIdentity() });
 
   if (!runnerHost) log("RUNNER_HOST is unset: agent tools run unsandboxed in the server process");
-
-  if (!secrets.proxySecret) log("PROXY_SECRET is unset: anything that reaches the port can use the status API");
 
   const worktrees = createWorktrees({
     env: workspace.env(dataDir),
@@ -140,7 +142,17 @@ async function main() {
     service,
     webhook: { config, secret: secrets.webhookSecret },
     log,
-    proxySecret: secrets.proxySecret,
+    auth: {
+      clientId: secrets.clientId,
+      publicUrl,
+      sessionKey: sessionKey(secrets.clientSecret),
+      allowedUserIds: config.allowedSenderIds,
+      signIn: createGitHubSignIn({
+        clientId: secrets.clientId,
+        clientSecret: secrets.clientSecret,
+        redirectUri: `${publicUrl}/auth/callback`,
+      }),
+    },
     shutdownSignal: shutdownController.signal,
   });
 
