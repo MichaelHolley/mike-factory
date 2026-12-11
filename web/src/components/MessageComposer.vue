@@ -16,6 +16,7 @@ import { Textarea } from "@ui-sdk/vue/textarea";
 import { computed, ref, watch } from "vue";
 import type { IssuePhase } from "../../../src/runStatus.ts";
 import { isImage } from "../attachments.ts";
+import { redirectIfSignedOut } from "../auth.ts";
 import { isIdle } from "../phase.ts";
 import AttachmentTile from "./AttachmentTile.vue";
 import IconButton from "./IconButton.vue";
@@ -88,6 +89,8 @@ async function send() {
     for (const file of files.value) body.append("files", file);
 
     const response = await fetch(url, { method: "POST", headers: { "x-mike-request": "1" }, body });
+    if (response.status === 401) void redirectIfSignedOut();
+
     if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
 
     text.value = "";
