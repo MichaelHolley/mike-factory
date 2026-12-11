@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useGitHubAuth, type AuthConfig } from "./auth.ts";
+import { safeNext, useGitHubAuth, type AuthConfig } from "./auth.ts";
 import { SignInError, type GitHubUser } from "./github/oauth.ts";
 
 const ALLOWED: GitHubUser = { id: 42, login: "mike" };
@@ -119,7 +119,7 @@ describe("useGitHubAuth", () => {
     expect(log).toHaveBeenCalledWith("sign-in denied", { login: "stranger", id: 7 });
   });
 
-  it.each(["https://evil.example", "//evil.example", "/\\evil.example"])(
+  it.each(["https://evil.example", "//evil.example", "/\\evil.example", "/\t/evil.example", "/\n\\evil.example"])(
     "ignores an off-site next of %s",
     async (next) => {
       const { app } = setup();
@@ -143,5 +143,14 @@ describe("useGitHubAuth", () => {
 
     vi.advanceTimersByTime(7 * 24 * 60 * 60 * 1000 + 1);
     expect((await app.request("/status", { headers: { cookie: session } })).status).toBe(401);
+  });
+});
+
+describe("safeNext", () => {
+  it("keeps same-origin paths and never returns a protocol-relative one", () => {
+    expect(safeNext("/runs/widgets/12?tab=log")).toBe("/runs/widgets/12?tab=log");
+    expect(safeNext(undefined)).toBe("/");
+    expect(safeNext("/.//evil.example")).toBe("/");
+    expect(safeNext("/a/..\\/evil.example")).toBe("/");
   });
 });

@@ -18,6 +18,7 @@ const STATE_COOKIE = "mike_oauth";
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
 const STATE_SECONDS = 10 * 60;
 const PUBLIC_PATHS = new Set(["/webhooks/github", "/auth/login", "/auth/callback"]);
+const SAME_ORIGIN = "http://same-origin.invalid";
 
 /** Derived from the client secret so sessions survive restarts without another setting. */
 export const sessionKey = (clientSecret: string) =>
@@ -25,9 +26,14 @@ export const sessionKey = (clientSecret: string) =>
 
 /** Only same-origin paths, so `next` can't send the browser to another site. */
 export function safeNext(next: string | undefined): string {
-  if (!next?.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return "/";
+  // Resolved the way a browser resolves a Location header, which strips tabs and newlines and reads `\` as `/`.
+  const url = URL.parse(next ?? "", SAME_ORIGIN);
+  const path = url ? url.pathname + url.search : "";
 
-  return next;
+  // Dot segments can collapse `/.//evil.example` to a protocol-relative `//evil.example`.
+  if (url?.origin !== SAME_ORIGIN || path.startsWith("//")) return "/";
+
+  return path;
 }
 
 /** Requires a GitHub sign-in by an allowlisted user for every route except the webhook and the sign-in flow. */
