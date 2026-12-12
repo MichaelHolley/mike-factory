@@ -5,16 +5,18 @@ export interface Secrets {
   appId: string;
   privateKey: string;
   webhookSecret: string;
+  clientId: string;
+  clientSecret: string;
   openrouterApiKey?: string;
-  proxySecret?: string;
 }
 
 const SCRUBBED = [
   "GITHUB_PRIVATE_KEY",
   "GITHUB_PRIVATE_KEY_FILE",
   "GITHUB_WEBHOOK_SECRET",
+  "GITHUB_CLIENT_ID",
+  "GITHUB_CLIENT_SECRET",
   "OPENROUTER_API_KEY",
-  "PROXY_SECRET",
 ] as const;
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
@@ -61,8 +63,9 @@ export function takeSecrets(env: NodeJS.ProcessEnv = process.env): Secrets {
     appId: required(env, "GITHUB_APP_ID"),
     privateKey: readPrivateKey(env),
     webhookSecret: required(env, "GITHUB_WEBHOOK_SECRET"),
+    clientId: required(env, "GITHUB_CLIENT_ID"),
+    clientSecret: required(env, "GITHUB_CLIENT_SECRET"),
     openrouterApiKey: env.OPENROUTER_API_KEY || undefined,
-    proxySecret: env.PROXY_SECRET || undefined,
   };
 
   for (const name of SCRUBBED) delete env[name];

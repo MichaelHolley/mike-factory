@@ -14,16 +14,18 @@ describe("takeSecrets", () => {
     process.env.GITHUB_APP_ID = "123";
     process.env.GITHUB_PRIVATE_KEY = pem.replaceAll("\n", "\\n");
     process.env.GITHUB_WEBHOOK_SECRET = "SECRET-WEBHOOK";
+    process.env.GITHUB_CLIENT_ID = "Iv1.SECRET-CLIENT-ID";
+    process.env.GITHUB_CLIENT_SECRET = "SECRET-CLIENT";
     process.env.OPENROUTER_API_KEY = "SECRET-OPENROUTER";
-    process.env.PROXY_SECRET = "SECRET-PROXY";
 
     const secrets = takeSecrets();
     expect(secrets).toEqual({
       appId: "123",
       privateKey: pem,
       webhookSecret: "SECRET-WEBHOOK",
+      clientId: "Iv1.SECRET-CLIENT-ID",
+      clientSecret: "SECRET-CLIENT",
       openrouterApiKey: "SECRET-OPENROUTER",
-      proxySecret: "SECRET-PROXY",
     });
 
     let output = "";
@@ -39,7 +41,7 @@ describe("takeSecrets", () => {
     expect(result.ok).toBe(true);
     expect(output).toContain("PATH=");
     expect(output).not.toMatch(
-      /SECRET|PRIVATE KEY|GITHUB_PRIVATE_KEY|GITHUB_WEBHOOK_SECRET|OPENROUTER_API_KEY|PROXY_SECRET/,
+      /SECRET|PRIVATE KEY|GITHUB_PRIVATE_KEY|GITHUB_WEBHOOK_SECRET|GITHUB_CLIENT|OPENROUTER_API_KEY/,
     );
   });
 

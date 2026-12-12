@@ -1,4 +1,5 @@
 import { onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { redirectIfSignedOut } from "../auth.ts";
 
 const RETRY_MS = 5000;
 
@@ -41,6 +42,7 @@ export function createLiveList<T>(url: () => string) {
       // EventSource gives up for good on a non-stream response, such as a proxy 502 while the server restarts.
       if (source?.readyState === EventSource.CLOSED) {
         close();
+        void redirectIfSignedOut();
         retry = setTimeout(open, RETRY_MS);
       }
     };

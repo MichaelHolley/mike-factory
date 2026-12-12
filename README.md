@@ -11,7 +11,7 @@ A self-hosted coding agent that turns a GitHub issue into a pull request. Commen
 
 Files you attach to the issue, its comments, your PR feedback or a status page message (screenshots, logs, PDFs, archives) are saved next to the agent's worktree, never in the PR, and the agent opens them with its own tools. Up to five files of 10 MiB each per message; the agent is told about any that are skipped. The status page shows each file with the message it came with, to open or download.
 
-Progress appears in a single status comment on the issue, or on the PR for runs started there. A status page lists all runs live, shows each agent's conversation, and lets you steer a running agent or continue a finished one.
+Progress appears in a single status comment on the issue, or on the PR for runs started there. A status page, behind GitHub sign-in for the allowlisted users, lists all runs live, shows each agent's conversation, and lets you steer a running agent or continue a finished one.
 
 ## How it works
 
