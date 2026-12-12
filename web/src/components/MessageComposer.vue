@@ -13,10 +13,10 @@ import {
   formatFileSize,
 } from "@ui-sdk/vue/file-input";
 import { Textarea } from "@ui-sdk/vue/textarea";
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import type { IssuePhase } from "../../../src/runStatus.ts";
 import { isImage } from "../attachments.ts";
-import { redirectIfSignedOut } from "../auth.ts";
+import { holdRedirect } from "../auth.ts";
 import { isIdle } from "../phase.ts";
 import AttachmentTile from "./AttachmentTile.vue";
 import IconButton from "./IconButton.vue";
@@ -59,9 +59,11 @@ const sendLabel = computed(() => {
   return finished.value ? "Continue run" : "Steer agent";
 });
 
-const canSend = computed(
-  () => !sending.value && (text.value.trim() !== "" || files.value.length > 0) && text.value.length <= MAX_CHARS,
-);
+const hasDraft = computed(() => text.value.trim() !== "" || files.value.length > 0);
+const canSend = computed(() => !sending.value && hasDraft.value && text.value.length <= MAX_CHARS);
+
+watch(hasDraft, (unsent) => holdRedirect(unsent));
+onBeforeUnmount(() => holdRedirect(false));
 
 const REJECTIONS: Record<string, string> = {
   "file-too-large": `is over ${formatFileSize(MAX_FILE_BYTES)}`,
@@ -89,7 +91,7 @@ async function send() {
     for (const file of files.value) body.append("files", file);
 
     const response = await fetch(url, { method: "POST", headers: { "x-mike-request": "1" }, body });
-    if (response.status === 401) void redirectIfSignedOut();
+    if (response.status === 401) throw new Error("your session ended. Sign in from another tab, then send again.");
 
     if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
 
