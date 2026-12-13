@@ -515,8 +515,13 @@ export function createIssueService(opts: {
           const reviews = await harness.snapshot(AgentReviews, conversationId, context);
 
           return (reviews?.items ?? []).map(
-            ({ requestId: _requestId, conversationId: _conversationId, needsRestore: _needsRestore, ...review }) =>
-              review,
+            ({
+              requestId: _requestId,
+              conversationId: _conversationId,
+              needsRestore: _needsRestore,
+              draft: _draft,
+              ...review
+            }) => review,
           );
         },
         stop,

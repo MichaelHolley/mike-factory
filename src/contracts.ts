@@ -150,6 +150,8 @@ export interface WorktreeInfo {
   branch: string;
   /** False when an existing worktree was reused (resume after crash or a repeated `/mike` command). */
   created: boolean;
+  /** The branch was already in the clone, so it can hold commits of an earlier run even when the worktree is new. */
+  branchKept: boolean;
 }
 
 /**
@@ -181,7 +183,7 @@ export interface Worktrees {
   uncommitted(repo: string, issue: number): Promise<string>;
   /**
    * Puts the worktree back on `branch` at `sha`: drops later commits, uncommitted changes and untracked files, and keeps
-   * ignored ones. Idempotent.
+   * ignored ones. Rejects when the branch ends up elsewhere. Idempotent.
    */
   restore(repo: string, issue: number, branch: string, sha: string): Promise<void>;
   /** Pushes `branch` (and only that ref) to origin. Idempotent. */

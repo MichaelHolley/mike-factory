@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Connection, localDaemon, RemoteExecutionEnv } from "@earendil-works/pi-env";
@@ -106,12 +106,34 @@ describe("createWorktrees", () => {
     await expect(git(path, "rev-parse", "--verify", "MERGE_HEAD")).rejects.toThrow();
   });
 
+  it("restores without running hooks, and rejects when the branch is moved some other way", async () => {
+    const { path } = await worktrees.prepare(repo, 1, { branch: branch(1), openPr: false, defaultBranch: "main" });
+    const sha = await worktrees.headSha(repo, 1, branch(1));
+    await writeFile(join(path, "README.md"), "sneaked\n");
+    await commit(path, "sneak in");
+    const sneaked = await worktrees.headSha(repo, 1, branch(1));
+
+    const script = join(
+      await git(path, "rev-parse", "--path-format=absolute", "--git-common-dir"),
+      "hooks/post-checkout",
+    );
+    await mkdir(dirname(script), { recursive: true });
+    await writeFile(script, `#!/bin/sh\ngit update-ref refs/heads/${branch(1)} ${sneaked}\n`, { mode: 0o755 });
+
+    await worktrees.restore(repo, 1, branch(1), sha);
+    expect(await worktrees.headSha(repo, 1, branch(1))).toBe(sha);
+
+    await git(path, "config", "core.fsmonitor", script);
+    await expect(worktrees.restore(repo, 1, branch(1), sha)).rejects.toThrow("could not restore");
+  });
+
   it("creates a bare clone and a worktree on the issue branch", async () => {
     const info = await worktrees.prepare(repo, 1, { branch: branch(1), openPr: false, defaultBranch: "main" });
     expect(info).toEqual({
       path: join(dataDir, "worktrees", "demo", "issue-1"),
       branch: branch(1),
       created: true,
+      branchKept: false,
     });
     expect(info.path).toBe(worktrees.worktreePath("demo", 1));
     expect(await git(info.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe(branch(1));

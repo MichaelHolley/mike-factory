@@ -79,6 +79,14 @@ export const findingsPrompt = ({ summary, findings }: AgentReviewItem) =>
     ].join("\n"),
   ].join("\n\n");
 
+/** Tells the implementing agent that the work it remembers is gone, since later runs continue its conversation. */
+export const droppedPrompt = (reason: string) =>
+  [
+    `You did not finish answering the agent review: ${reason}.`,
+    "The commit it reviewed is published instead. Everything you did after that commit is dropped from the branch: your later commits, your later `draft_pull_request` calls and your `respond_to_finding` answers. The findings are still open.",
+    "Do nothing about this now. If you are asked for more, check the actual state of the branch first.",
+  ].join("\n");
+
 /** The review in one line for the status comment, e.g. `Agent review: 3 findings, 2 fixed, 1 declined`. */
 export const reviewLine = ({ status, findings }: AgentReviewItem, url: string | undefined) => {
   const label = url ? `[Agent review](${url})` : "Agent review";

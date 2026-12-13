@@ -29,6 +29,7 @@ import {
   type AgentReviewItem,
   AgentReviews,
   asConversationId,
+  DROPPED_ENTRY,
   HUMAN_ENTRY,
   IssueNotes,
   IssueState,
@@ -43,7 +44,7 @@ import { lastAssistantText, runBudgetBreach, totalCostUsd } from "../extensions/
 import { closingRef, CONVENTIONAL_TITLE, NO_CHECKS_NOTE, prBodyLimit } from "../extensions/pull-request.ts";
 import { reviewUrl, runUrl } from "../runUrl.ts";
 import { createSlots } from "../slots.ts";
-import { findingsPrompt, reviewerPrompt, reviewLine } from "./agentReview.ts";
+import { droppedPrompt, findingsPrompt, reviewerPrompt, reviewLine } from "./agentReview.ts";
 import {
   attachedFiles,
   type AttachmentSource,
@@ -72,7 +73,8 @@ export type PipelineState =
   | { phase: "agent-review" }
   /** `review`: the agent review whose findings the agent gets. */
   | { phase: "revise"; review?: number }
-  | { phase: "publish" }
+  /** `restoreTo`: the reviewed commit to publish instead of the branch's current one. */
+  | { phase: "publish"; restoreTo?: string }
   | { phase: "report"; prUrl: string }
   | { phase: "failed"; reason: string; output: string | null };
 
@@ -607,6 +609,7 @@ export function createIssuePipeline(deps: PipelineDeps) {
       startedAt: new Date().toISOString(),
       finishedAt: null,
       needsRestore: true,
+      draft: { prTitle: state?.prTitle ?? null, prBody: state?.prBody ?? null },
     } satisfies Omit<AgentReviewItem, "conversationId">;
 
     let review: AgentReviewItem | undefined;
@@ -669,30 +672,36 @@ export function createIssuePipeline(deps: PipelineDeps) {
     return breach || `the reviewer ended without submitting a review (${settled.reason ?? settled.status})`;
   };
 
-  /** Ends a review whose run stopped or failed around it; the next `prepare` undoes what it left in the worktree. */
+  const stopReviewer = async (rt: Rt, context: Context, { conversationId }: AgentReviewItem) =>
+    (await rt.conversation(asConversationId(conversationId), context))?.abort(context);
+
+  /**
+   * Ends a review whose run stopped or failed around it. The next run reviews the change instead, and its `prepare`
+   * undoes what this review left in the worktree.
+   */
   const closeReview = async (rt: Rt, context: Context, status: "failed" | "aborted", error: string) => {
     const review = (await reviewsOf(rt, context)).find((item) => item.status === "running");
     if (!review) return;
 
-    const conversationId = asConversationId(review.conversationId);
-    await (await rt.conversation(conversationId, context))?.abort(context);
-
-    const costUsd = await spentCostUsd(rt, context, conversationId);
+    await stopReviewer(rt, context, review);
+    const costUsd = await spentCostUsd(rt, context, asConversationId(review.conversationId));
 
     await rt.commit(async (tx) => {
       const item = (await tx.doc(AgentReviews, rt.conversationId)).items.find(({ id }) => id === review.id);
       if (item) Object.assign(item, { status, error, costUsd, finishedAt: new Date().toISOString() });
 
+      (await tx.doc(IssueState, rt.conversationId)).reviewRequested = true;
+
       return undefined;
     }, context);
   };
 
-  /** Undoes what a review that ended early left in the worktree. A worktree created since then has none of it. */
+  /** Undoes what a review that ended early left in the worktree. A branch created since then has none of it. */
   const undoReview = async (rt: Rt, context: Context, run: Run, worktree: WorktreeInfo) => {
     const left = (await reviewsOf(rt, context)).find(({ needsRestore }) => needsRestore);
     if (!left) return;
 
-    if (!worktree.created) await worktrees.restore(run.repo, run.issue, worktree.branch, left.headSha);
+    if (worktree.branchKept) await worktrees.restore(run.repo, run.issue, worktree.branch, left.headSha);
 
     await rt.commit(async (tx) => {
       const item = (await tx.doc(AgentReviews, rt.conversationId)).items.find(({ id }) => id === left.id);
@@ -700,6 +709,52 @@ export function createIssuePipeline(deps: PipelineDeps) {
 
       return undefined;
     }, context);
+  };
+
+  /**
+   * Publishes the reviewed commit, which passed the checks, when the agent fails to answer the findings: a review never
+   * costs the run its PR. Returns false when there is no such commit or the owner asked for more since the review.
+   */
+  const publishReviewed = async (rt: Rt, context: Context, { requestId }: PipelineInput, reason: string) => {
+    const review = (await reviewsOf(rt, context)).findLast((item) => item.requestId === requestId);
+    if (review?.status !== "done" || review.findings.length === 0) return false;
+
+    const conversation = await rt.conversation(rt.conversationId, context);
+    if (!conversation) throw new Error("issue conversation is missing");
+
+    let published = false;
+
+    await rt.commit(async (tx) => {
+      const notes = (await tx.doc(IssueNotes, rt.conversationId)).items;
+      if (notes.some(({ deliveredAt }) => !deliveredAt || deliveredAt > review.startedAt)) return undefined;
+
+      const item = (await tx.doc(AgentReviews, rt.conversationId)).items.find(({ id }) => id === review.id);
+      if (!item) return undefined;
+
+      item.error = reason;
+      for (const finding of item.findings) finding.resolution = null;
+
+      await conversation.admit(tx, {
+        type: "write",
+        requestId: `agent-review:${review.id}:dropped`,
+        entry: {
+          kind: DROPPED_ENTRY,
+          model: [{ role: "user", content: droppedPrompt(reason), timestamp: Date.now() }],
+        },
+      });
+
+      Object.assign(await tx.doc(IssueState, rt.conversationId), {
+        ...item.draft,
+        phase: "publish",
+        updatedAt: new Date().toISOString(),
+      });
+
+      published = true;
+
+      return { status: "running", checkpoint: { phase: "publish", restoreTo: item.headSha } };
+    }, context);
+
+    return published;
   };
 
   const step =
@@ -721,7 +776,13 @@ export function createIssuePipeline(deps: PipelineDeps) {
           error: messageOf(error),
         });
 
-        const output = error instanceof PipelineFailure ? error.output : null;
+        const answering = phase === "revise" || phase === "verify" || phase === "fix";
+
+        const failure = error instanceof PipelineFailure ? error : undefined;
+
+        if (answering && failure && (await publishReviewed(rt, context, task.input, failure.message))) return;
+
+        const output = failure?.output ?? null;
         await go(rt, context, { phase: "failed", reason: messageOf(error), output }, { lastError: messageOf(error) });
       }
     };
@@ -845,8 +906,11 @@ export function createIssuePipeline(deps: PipelineDeps) {
 
         const review = await openReview(rt, context, task.input);
 
-        const error = await runReviewer(rt, context, task.input, review).catch((error) => {
+        const error = await runReviewer(rt, context, task.input, review).catch(async (error) => {
           if (rt.signal.aborted) throw error;
+
+          // After a restart the reviewer resumes on its own, so it can still be working in the worktree.
+          await stopReviewer(rt, context, review);
 
           return messageOf(error);
         });
@@ -912,6 +976,9 @@ export function createIssuePipeline(deps: PipelineDeps) {
         const state = await rt.snapshot(IssueState, rt.conversationId, context);
         const settings = settingsOf(state);
         const head = state?.branch ?? "";
+        const { restoreTo } = task.state.checkpoint;
+
+        if (restoreTo) await worktrees.restore(repo, issue, head, restoreTo);
 
         if ((await worktrees.commitsAhead(repo, issue, head, settings.defaultBranch)) === 0)
           throw new PipelineFailure("no changes: the agent produced no commits");

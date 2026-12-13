@@ -114,6 +114,11 @@ const fileUrl = ({ path, line }: ReviewFinding, { headSha }: AgentReview) => {
 
         <p v-if="review.status === 'done' && !review.findings.length" class="mt-3 text-sm text-muted">No findings.</p>
 
+        <p v-if="review.status === 'done' && review.error" class="mt-3 max-w-prose wrap-anywhere">
+          The agent couldn't finish answering these findings: {{ review.error }}. The pull request gets the reviewed
+          commit instead.
+        </p>
+
         <ul v-if="review.findings.length" class="mt-5 flex flex-col gap-4">
           <li
             v-for="finding in majorFirst(review.findings)"

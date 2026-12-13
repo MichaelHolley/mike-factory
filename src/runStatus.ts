@@ -49,6 +49,7 @@ export type AgentReview = {
   model: string;
   summary: string | null;
   findings: ReviewFinding[];
+  /** Why there is no review or, on a `done` one, why the answers to its findings were dropped. */
   error: string | null;
   costUsd: number;
   startedAt: string;

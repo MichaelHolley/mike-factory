@@ -147,6 +147,8 @@ export type AgentReviewItem = AgentReview & {
   conversationId: number;
   /** The worktree may hold the reviewer's changes until it is reset to `headSha`. */
   needsRestore: boolean;
+  /** The PR title and body as of `headSha`, to publish that commit when answering the findings fails. */
+  draft: Pick<IssueStateValue, "prTitle" | "prBody">;
 };
 
 /** On the issue conversation: every agent review of the issue's changes, oldest first. */
@@ -182,6 +184,9 @@ export async function runOf(read: Pick<DocumentReader, "snapshot">, conversation
     state: await read.snapshot(IssueState, issueConversation, context),
   };
 }
+
+/** Entry kind of the message that the answers to a review's findings were dropped. */
+export const DROPPED_ENTRY = "app.reviewDropped";
 
 /** Entry kind of a delivered note; its data is `{ id, text, review?, files? }` and its model message is the note prompt. */
 export const HUMAN_ENTRY = "app.human";

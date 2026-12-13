@@ -16,7 +16,7 @@ For the status UI, run `pnpm -C web dev` next to the server and open http://loca
 
 The factory is configured with environment variables, documented in `.env.example`. `OWNER` (the account the App is installed on), `ALLOWED_SENDER_IDS` (comma-separated GitHub user ids allowed to trigger runs and sign in to the status page) and `PUBLIC_URL` are required. `MODEL` (any OpenRouter model, default `openai/gpt-6.1-sol`), `THINKING_LEVEL`, `MAX_TURNS`, `MAX_COST_USD` and `MAX_FIX_ATTEMPTS` apply to every repo.
 
-A second agent reviews each change before its PR opens. `REVIEW_MODEL` (default `anthropic/claude-haiku-5.5`) and `REVIEW_THINKING_LEVEL` (default `high`) set its model, and `MAX_REVIEW_COST_USD` (default 1) its budget per review, on top of `MAX_COST_USD`. A review that fails or runs out of budget doesn't stop the PR.
+A second agent reviews each change before its PR opens. `REVIEW_MODEL` (default `anthropic/claude-haiku-5.5`) and `REVIEW_THINKING_LEVEL` (default `high`) set its model, and `MAX_REVIEW_COST_USD` (default 1) its budget per review, on top of `MAX_COST_USD`. A review that fails or runs out of budget doesn't stop the PR. Answering its findings counts towards the run's own budgets; when that fails, the reviewed commit is published without the answers.
 
 Each target repo sets its own install command and ordered checks in a `.mike.yaml` at its root, read from the default branch on every run:
 

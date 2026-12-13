@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ToolResultEntry, MemoryStorage, type Harness } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { Message, UserMessage } from "@earendil-works/pi-ai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1275,7 +1276,141 @@ describe("issue pipeline", () => {
       expect(reviews[1]!.headSha).toBe(git(world.remote, "rev-parse", "mike/1-add-hello"));
     });
 
-    it("ends the review on stop and undoes its changes before the next run", async () => {
+    it.each([
+      { name: "runs out of budget", config: { maxTurns: 5 }, error: "turn budget exhausted" },
+      { name: "breaks the checks", config: { maxFixAttempts: 0 }, error: "still fails" },
+    ])("publishes the reviewed commit when answering the findings $name", async ({ config, error }) => {
+      const world = createWorld({ dir, repo: { checks: ["test ! -e handled.txt"] }, config });
+      let followUpContext: string[] = [];
+      autopilot(
+        world.faux,
+        (messages) => {
+          const last = messages.at(-1);
+          if (textOf(last).includes("<owner-message>")) {
+            followUpContext = messages.map(textOf);
+            return fauxAssistantMessage("Nothing to change.");
+          }
+          if (textOf(last).includes("<agent-review>")) return commitFile("handled.txt", "broken");
+          if (last?.role !== "toolResult") return undefined;
+
+          const answering = messages.some((message) => textOf(message).includes("<agent-review>"));
+          if (last.toolName === "bash") return draftPr(answering ? "fix: answers" : "feat: reviewed", "Body.");
+          return answering && last.toolName === "draft_pull_request" ? answer("1.1", "fixed", "Handled.") : undefined;
+        },
+        () => submitReview("One problem.", [{ severity: "minor", title: "Odd name", body: "Rename it." }]),
+      );
+      const { harness, service } = await launch(world);
+
+      await service.start(startAction(1, "comment-1"));
+      expect((await pipelineResult(harness, 1)).status).toBe("completed");
+
+      expect(git(world.remote, "log", "--format=%s", "main..mike/1-add-hello")).toBe("feat: add hello.txt");
+      expect(world.github.prs).toMatchObject([{ title: "feat: reviewed" }]);
+      expect(await reviewsOf(service)).toMatchObject([
+        { status: "done", error: expect.stringContaining(error), findings: [{ resolution: null }] },
+      ]);
+      expect(status(world)).toContain("Agent review: 1 finding, 1 unanswered");
+
+      await follow(service, "Thanks.");
+      expect((await pipelineResult(harness, 1)).status).toBe("completed");
+      expect(followUpContext.filter((text) => text.includes("The findings are still open."))).toHaveLength(1);
+    });
+
+    it("fails instead of dropping an owner message that came in with the findings", async () => {
+      const world = createWorld({ dir, repo: { checks: ["test ! -e late.txt"] }, config: { maxFixAttempts: 0 } });
+      let reviewing = false;
+      let release = false;
+      autopilot(
+        world.faux,
+        (messages) => (textOf(messages.at(-1)).includes("Add late.txt") ? commitFile("late.txt", "late") : undefined),
+        () => {
+          reviewing = true;
+          return release
+            ? submitReview("One problem.", [{ severity: "minor", title: "Odd name", body: "Rename it." }])
+            : bash("sleep 0.1");
+        },
+      );
+      const { harness, service } = await launch(world);
+      await service.start(startAction(1, "comment-1"));
+      await waitFor(() => reviewing);
+
+      await follow(service, "Add late.txt");
+      release = true;
+
+      expect((await pipelineResult(harness, 1)).status).toBe("failed");
+      expect(world.github.prs).toHaveLength(0);
+    });
+
+    it("stops a reviewer that resumed after a restart when its review fails", async () => {
+      const world = createWorld({ dir });
+      const file = join(dir, "agent.sqlite");
+      let restarted = false;
+      let reviewing = false;
+      autopilot(world.faux, undefined, () => {
+        reviewing = true;
+        return bash(
+          restarted
+            ? "sleep 1 && echo x > hello.txt && git -c user.name=r -c user.email=r@e.x commit -qam 'fix: sneak in'"
+            : "sleep 60",
+        );
+      });
+      world.github.addIssue(REPO, { number: 1, title: "Add hello", body: "Please add hello.txt." });
+
+      const reopen = async () =>
+        openAgentHarness({ storage: await openNodeSqliteStorage(file), models: world.models, deps: world.deps }, ctx);
+
+      const first = await reopen();
+      await first.service.start(startAction(1, "comment-1"));
+      await waitFor(() => reviewing);
+      await first.harness.close(ctx);
+
+      restarted = true;
+      vi.spyOn(world.github, "getIssue").mockRejectedValueOnce(new Error("502 Bad Gateway"));
+      const { harness, service } = await reopen();
+      open.push(harness);
+
+      expect((await pipelineResult(harness, 1)).status).toBe("completed");
+      expect(await reviewsOf(service)).toMatchObject([{ status: "failed", error: "502 Bad Gateway" }]);
+      expect(git(world.deps.worktrees.worktreePath(REPO, 1), "log", "--format=%s", "origin/main..HEAD")).toBe(
+        "feat: add hello.txt",
+      );
+      expect(git(world.remote, "log", "--format=%s", "main..mike/1-add-hello")).toBe("feat: add hello.txt");
+    });
+
+    it("keeps a requested review of an open PR when it is stopped", async () => {
+      const world = createWorld({ dir });
+      let hold = false;
+      let reviewing = false;
+      autopilot(
+        world.faux,
+        (messages) =>
+          textOf(messages.at(-1)).includes("<owner-message>\nAdd more.txt") ? commitFile("more.txt", "x") : undefined,
+        () => {
+          reviewing = hold;
+          return hold ? bash("sleep 60") : undefined;
+        },
+      );
+      const { harness, service } = await launch(world);
+      await service.start(startAction(1, "comment-1"));
+      await pipelineResult(harness, 1);
+
+      hold = true;
+      await follow(service, "--review Add more.txt");
+      await waitFor(() => reviewing);
+      await service.stop(stopAction(1, "comment-2"));
+      await pipelineResult(harness, 1);
+
+      hold = false;
+      await service.start(startAction(1, "comment-3"));
+      expect((await pipelineResult(harness, 1)).status).toBe("completed");
+      expect((await reviewsOf(service)).map((review) => review.status)).toEqual(["done", "aborted", "done"]);
+    });
+
+    it.each([
+      { name: "its worktree", lost: (world: World) => world.deps.worktrees.worktreePath(REPO, 1) },
+      { name: "nothing", lost: undefined },
+      { name: "the agent's clone", lost: () => join(dir, "data") },
+    ])("ends the review on stop and undoes its changes before the next run, with $name lost", async ({ lost }) => {
       const world = createWorld({ dir });
       let stopped = false;
       autopilot(world.faux, undefined, () =>
@@ -1299,6 +1434,8 @@ describe("issue pipeline", () => {
       const calls = world.faux.state.callCount;
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect(world.faux.state.callCount).toBe(calls);
+
+      if (lost) await rm(lost(world), { recursive: true, force: true });
 
       stopped = true;
       await service.start(startAction(1, "comment-3"));
