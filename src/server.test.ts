@@ -31,6 +31,7 @@ function setup(uiDir = join(tmpdir(), "mike-factory-no-such-ui"), auth?: AuthCon
     attachment: vi.fn(async () => undefined),
     subscribeStatus: vi.fn(subscribe),
     watchTranscript: vi.fn(async () => undefined),
+    watchReviews: vi.fn(async () => undefined),
   };
   const log = vi.fn();
   const shutdown = new AbortController();

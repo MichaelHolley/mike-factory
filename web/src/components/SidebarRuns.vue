@@ -14,6 +14,9 @@ const groups = computed(() =>
   ].filter((group) => group.runs.length),
 );
 
+const isOpen = (run: { repo: string; issue: number }) =>
+  route.params.repo === run.repo && route.params.issue === String(run.issue);
+
 const runPath = (run: { repo: string; issue: number }) => `/runs/${run.repo}/${run.issue}`;
 </script>
 
@@ -28,7 +31,7 @@ const runPath = (run: { repo: string; issue: number }) => `/runs/${run.repo}/${r
         <li v-for="run in group.runs" :key="runPath(run)">
           <RouterLink
             :to="runPath(run)"
-            :aria-current="route.path === runPath(run) ? 'page' : undefined"
+            :aria-current="isOpen(run) ? 'page' : undefined"
             :title="`${run.title ?? 'Untitled'} · ${run.repo} #${run.issue} · ${run.phase}`"
             class="flex flex-col gap-0.5 rounded-md px-2 py-1.5 text-ink no-underline hover:bg-ink/5 aria-[current=page]:bg-ink/7"
           >

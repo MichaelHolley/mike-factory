@@ -35,7 +35,7 @@ beforeEach(async () => {
 afterEach(() => rm(dir, { recursive: true, force: true }));
 
 describe("restart safety", () => {
-  it.each(["prepare", "implement", "verify", "revise", "publish", "report"])(
+  it.each(["prepare", "implement", "verify", "agent-review", "agent-review:submitted", "revise", "publish", "report"])(
     "survives a hard exit at the start of %s with concurrent runs in two repos",
     async (phase) => {
       const first = await runProcess(dir, "first", phase);
@@ -45,6 +45,7 @@ describe("restart safety", () => {
       expect(second.code, second.stderr).toBe(0);
       expect(second.stdout).toContain('"outcomes":["completed","completed","completed","completed"]');
       expect(second.stdout).toContain('"attachmentMessages":[1,1,1,1]');
+      expect(second.stdout).toContain('"reviews":[["done"],["done"],["done"],["done"]]');
 
       const github = JSON.parse(readFileSync(join(dir, "github.json"), "utf8")) as FakeGitHubState;
       expect(github.prs.map((pr) => `${pr.repo}:${pr.head}:${pr.state}`).sort()).toEqual([

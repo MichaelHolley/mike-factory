@@ -50,6 +50,13 @@ describe("verifyWebhook", () => {
     ["/mike\r\nonly the API part", { kind: "start", instructions: "only the API part" }],
     ["/mike Stop", { kind: "stop" }],
     ["/mike stop the flakes", { kind: "start", instructions: "stop the flakes" }],
+    ["/mike --review", { kind: "start", instructions: "", agentReview: true }],
+    [
+      "/mike --review rename it\nand test it",
+      { kind: "start", instructions: "rename it\nand test it", agentReview: true },
+    ],
+    ["/mike review the errors", { kind: "start", instructions: "review the errors" }],
+    ["/mike --reviewer bob", { kind: "start", instructions: "--reviewer bob" }],
     ["/mikex", undefined],
     ["@mike please", undefined],
     ["thanks!\n/mike", undefined],

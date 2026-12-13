@@ -3,6 +3,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import {
+  type AgentChange,
+  configure,
   defineTask,
   type ConversationHandle,
   type SubmissionId,
@@ -19,23 +21,29 @@ import {
   type IssueComment,
   type IssueData,
   type ReviewFeedback,
+  type WorktreeInfo,
   type Worktrees,
 } from "../../contracts.ts";
 import { type BranchNamer, titleBranchNamer } from "../branchNamer.ts";
 import {
+  type AgentReviewItem,
+  AgentReviews,
+  asConversationId,
   HUMAN_ENTRY,
   IssueNotes,
   IssueState,
   PROMPT_ENTRY,
   ReviewReplies,
+  ReviewScope,
   type IssueStateValue,
   type Note,
   type RunSettings,
 } from "../docs.ts";
 import { lastAssistantText, runBudgetBreach, totalCostUsd } from "../extensions/guards.ts";
 import { closingRef, CONVENTIONAL_TITLE, NO_CHECKS_NOTE, prBodyLimit } from "../extensions/pull-request.ts";
-import { runUrl } from "../runUrl.ts";
+import { reviewUrl, runUrl } from "../runUrl.ts";
 import { createSlots } from "../slots.ts";
+import { findingsPrompt, reviewerPrompt, reviewLine } from "./agentReview.ts";
 import {
   attachedFiles,
   type AttachmentSource,
@@ -61,7 +69,9 @@ export type PipelineState =
   | { phase: "implement" }
   | { phase: "verify"; attempt: number }
   | { phase: "fix"; attempt: number; output: string }
-  | { phase: "revise" }
+  | { phase: "agent-review" }
+  /** `review`: the agent review whose findings the agent gets. */
+  | { phase: "revise"; review?: number }
   | { phase: "publish" }
   | { phase: "report"; prUrl: string }
   | { phase: "failed"; reason: string; output: string | null };
@@ -79,6 +89,8 @@ export interface PipelineDeps {
   publicUrl?: string;
   /** Phase at whose start the process exits once per pipeline task, to test restart safety. */
   crashAt?: string;
+  /** What a reviewer's conversation changes about the agent it copies from the issue conversation. */
+  reviewer: AgentChange;
   nameBranch?: BranchNamer;
 }
 
@@ -336,8 +348,17 @@ export function createIssuePipeline(deps: PipelineDeps) {
     process.exit(137);
   };
 
-  const spentCostUsd = async (rt: Rt, context: Context) =>
-    totalCostUsd(await rt.snapshot(UsageDoc, rt.conversationId, context));
+  const spentCostUsd = async (rt: Rt, context: Context, conversationId = rt.conversationId) =>
+    totalCostUsd(await rt.snapshot(UsageDoc, conversationId, context));
+
+  const reviewsOf = async (rt: Rt, context: Context) =>
+    (await rt.snapshot(AgentReviews, rt.conversationId, context))?.items ?? [];
+
+  const reviewCostUsd = (reviews: readonly AgentReviewItem[]) => reviews.reduce((sum, { costUsd }) => sum + costUsd, 0);
+
+  /** What the issue cost so far, its agent reviews included; budgets count only `spentCostUsd`. */
+  const shownCostUsd = async (rt: Rt, context: Context) =>
+    (await spentCostUsd(rt, context)) + reviewCostUsd(await reviewsOf(rt, context));
 
   const envOf = async (rt: Rt, context: Context) => {
     const env = await rt.env(context);
@@ -550,6 +571,137 @@ export function createIssuePipeline(deps: PipelineDeps) {
     }
   };
 
+  /** A run that will open a PR is reviewed once; `--review` asks for a review at any time. */
+  const needsReview = async (rt: Rt, context: Context, { repo, issue, requestId }: PipelineInput) => {
+    const state = await rt.snapshot(IssueState, rt.conversationId, context);
+    const branch = state?.branch ?? "";
+
+    if ((await worktrees.commitsAhead(repo, issue, branch, settingsOf(state).defaultBranch)) === 0) return false;
+
+    if (state?.reviewRequested) return true;
+
+    if ((await reviewsOf(rt, context)).some((review) => review.requestId === requestId)) return false;
+
+    return (await github.findOpenPr(repo, branch)) === undefined;
+  };
+
+  /** The run's unfinished review, or a new one; a rerun after a crash finds the one it created. */
+  const openReview = async (rt: Rt, context: Context, { repo, issue, requestId }: PipelineInput) => {
+    const reviews = await reviewsOf(rt, context);
+    const running = reviews.find(({ status }) => status === "running");
+    if (running) return running;
+
+    const state = await rt.snapshot(IssueState, rt.conversationId, context);
+    const { reviewModel, reviewThinkingLevel } = deps.config;
+
+    const started = {
+      id: reviews.length + 1,
+      requestId,
+      status: "running",
+      headSha: await worktrees.headSha(repo, issue, state?.branch ?? ""),
+      model: reviewModel.modelId,
+      summary: null,
+      findings: [],
+      error: null,
+      costUsd: 0,
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      needsRestore: true,
+    } satisfies Omit<AgentReviewItem, "conversationId">;
+
+    let review: AgentReviewItem | undefined;
+
+    await rt.commit(async (tx) => {
+      const { id } = await tx.createConversation({ ownership: { kind: "task", taskId: rt.taskId } });
+      await configure(tx, id, { ...deps.reviewer, model: reviewModel, thinkingLevel: reviewThinkingLevel });
+      (await tx.doc(ReviewScope, id)).parent = rt.conversationId;
+
+      review = { ...started, conversationId: id };
+      (await tx.doc(AgentReviews, rt.conversationId)).items.push(structuredClone(review));
+
+      // A note that arrived since `verify` may carry the request, which is then about the changes it leads to.
+      if (pendingNotes(await tx.doc(IssueNotes, rt.conversationId)).length === 0)
+        (await tx.doc(IssueState, rt.conversationId)).reviewRequested = false;
+
+      return undefined;
+    }, context);
+
+    if (!review) throw new Error("the review was not stored");
+
+    log("agent review started", { repo, issue, id: review.id });
+    return review;
+  };
+
+  /** Runs the reviewer until it submits. Resolves with why there is no review, if so. */
+  const runReviewer = async (rt: Rt, context: Context, input: PipelineInput, review: AgentReviewItem) => {
+    const { repo, issue, instructions } = input;
+    const conversationId = asConversationId(review.conversationId);
+
+    const reviewer = await rt.conversation(conversationId, context);
+    const state = await rt.snapshot(IssueState, rt.conversationId, context);
+    if (!reviewer || !state) throw new Error("the review's conversation is missing");
+
+    const [data, comments] = await Promise.all([github.getIssue(repo, issue), github.listIssueComments(repo, issue)]);
+
+    const content = reviewerPrompt({
+      owner: deps.config.owner,
+      repo,
+      defaultBranch: settingsOf(state).defaultBranch,
+      issue: data,
+      comments,
+      instructions,
+      notes: (await rt.snapshot(IssueNotes, rt.conversationId, context))?.items ?? [],
+      attachmentsPath: worktrees.attachmentsPath(repo, issue),
+      state,
+      earlier: await reviewsOf(rt, context),
+    });
+
+    const submission = await reviewer.submit({ type: "input", content, requestId: "review" }, context);
+    await crashOnce("agent-review:submitted", rt, context);
+    const settled = await submission.wait(context);
+
+    const submitted = (await reviewsOf(rt, context)).find(({ id }) => id === review.id)?.summary != null;
+    if (submitted) return null;
+
+    const { messages } = await rt.context(conversationId, context);
+    const breach = await runBudgetBreach(rt, conversationId, messages, context, deps.config);
+
+    return breach || `the reviewer ended without submitting a review (${settled.reason ?? settled.status})`;
+  };
+
+  /** Ends a review whose run stopped or failed around it; the next `prepare` undoes what it left in the worktree. */
+  const closeReview = async (rt: Rt, context: Context, status: "failed" | "aborted", error: string) => {
+    const review = (await reviewsOf(rt, context)).find((item) => item.status === "running");
+    if (!review) return;
+
+    const conversationId = asConversationId(review.conversationId);
+    await (await rt.conversation(conversationId, context))?.abort(context);
+
+    const costUsd = await spentCostUsd(rt, context, conversationId);
+
+    await rt.commit(async (tx) => {
+      const item = (await tx.doc(AgentReviews, rt.conversationId)).items.find(({ id }) => id === review.id);
+      if (item) Object.assign(item, { status, error, costUsd, finishedAt: new Date().toISOString() });
+
+      return undefined;
+    }, context);
+  };
+
+  /** Undoes what a review that ended early left in the worktree. A worktree created since then has none of it. */
+  const undoReview = async (rt: Rt, context: Context, run: Run, worktree: WorktreeInfo) => {
+    const left = (await reviewsOf(rt, context)).find(({ needsRestore }) => needsRestore);
+    if (!left) return;
+
+    if (!worktree.created) await worktrees.restore(run.repo, run.issue, worktree.branch, left.headSha);
+
+    await rt.commit(async (tx) => {
+      const item = (await tx.doc(AgentReviews, rt.conversationId)).items.find(({ id }) => id === left.id);
+      if (item) item.needsRestore = false;
+
+      return undefined;
+    }, context);
+  };
+
   const step =
     <P extends PhaseName>(phase: P, body: (task: Running<P>, rt: Rt, context: Context) => Promise<void>): Handler<P> =>
     async (task, rt, context) => {
@@ -592,6 +744,7 @@ export function createIssuePipeline(deps: PipelineDeps) {
 
         const openPr = (await github.findOpenPr(repo, branch)) !== undefined;
         const worktree = await worktrees.prepare(repo, issue, { branch, openPr, defaultBranch });
+        await undoReview(rt, context, task.input, worktree);
 
         const settings = state?.settings ?? (await loadSettings(rt, context, repo, defaultBranch));
 
@@ -638,7 +791,7 @@ export function createIssuePipeline(deps: PipelineDeps) {
           });
         }
 
-        await go(rt, context, { phase: "verify", attempt: 0 }, { costUsd: await spentCostUsd(rt, context) });
+        await go(rt, context, { phase: "verify", attempt: 0 }, { costUsd: await shownCostUsd(rt, context) });
       }),
 
       verify: step("verify", async (task, rt, context) => {
@@ -657,7 +810,11 @@ export function createIssuePipeline(deps: PipelineDeps) {
         // A round without commits, such as one that only answers review comments, has nothing new to check.
         const failure = unchanged ? undefined : await firstFailure(rt, context, repo, issue, checks);
 
-        if (!failure) return go(rt, context, { phase: (await hasPendingNotes(rt, context)) ? "revise" : "publish" });
+        if (!failure) {
+          if (await hasPendingNotes(rt, context)) return go(rt, context, { phase: "revise" });
+
+          return go(rt, context, { phase: (await needsReview(rt, context, task.input)) ? "agent-review" : "publish" });
+        }
 
         if (attempt >= deps.config.maxFixAttempts)
           throw new PipelineFailure(`${failure.problem} after ${attempt} fix attempt(s)`, failure.output);
@@ -680,14 +837,64 @@ export function createIssuePipeline(deps: PipelineDeps) {
           requestId: `${task.input.requestId}:fix-${revisions ? `${revisions}-` : ""}${attempt}`,
         });
 
-        await go(rt, context, { phase: "verify", attempt }, { costUsd: await spentCostUsd(rt, context) });
+        await go(rt, context, { phase: "verify", attempt }, { costUsd: await shownCostUsd(rt, context) });
+      }),
+
+      "agent-review": step("agent-review", async (task, rt, context) => {
+        const { repo, issue } = task.input;
+
+        const review = await openReview(rt, context, task.input);
+
+        const error = await runReviewer(rt, context, task.input, review).catch((error) => {
+          if (rt.signal.aborted) throw error;
+
+          return messageOf(error);
+        });
+
+        const branch = (await rt.snapshot(IssueState, rt.conversationId, context))?.branch ?? "";
+        await worktrees.restore(repo, issue, branch, review.headSha);
+
+        const ownCostUsd = await spentCostUsd(rt, context);
+        const costUsd = await spentCostUsd(rt, context, asConversationId(review.conversationId));
+
+        await rt.commit(async (tx) => {
+          const { items } = await tx.doc(AgentReviews, rt.conversationId);
+          const item = items.find(({ id }) => id === review.id);
+          if (!item) throw new Error(`review ${review.id} is missing`);
+
+          const now = new Date().toISOString();
+          const outcome = item.summary === null ? { status: "failed", error } : { status: "done", error: null };
+          Object.assign(item, { ...outcome, costUsd, finishedAt: now, needsRestore: false });
+
+          let next: PipelineState = { phase: "publish" };
+          if (pendingNotes(await tx.doc(IssueNotes, rt.conversationId)).length > 0) next = { phase: "revise" };
+          if (item.findings.length > 0) next = { phase: "revise", review: item.id };
+
+          Object.assign(await tx.doc(IssueState, rt.conversationId), {
+            phase: next.phase,
+            costUsd: ownCostUsd + reviewCostUsd(items),
+            updatedAt: now,
+          });
+
+          return { status: "running", checkpoint: next };
+        }, context);
+
+        log("agent review ended", { repo, issue, id: review.id, error });
       }),
 
       revise: step("revise", async (task, rt, context) => {
         // `report` may already have posted the PR link before a late note sent the run back here.
         await upsertStatus(deps, await statusTarget(rt, context, task.input), WORKING_STATUS);
 
-        await converse(rt, context, task.input);
+        const reviewId = task.state.checkpoint.review;
+        const review = (await reviewsOf(rt, context)).find(({ id }) => id === reviewId);
+
+        await converse(
+          rt,
+          context,
+          task.input,
+          review && { content: findingsPrompt(review), requestId: `agent-review:${review.id}` },
+        );
 
         const revisions = (await rt.snapshot(IssueState, rt.conversationId, context))?.revisions ?? 0;
 
@@ -695,7 +902,7 @@ export function createIssuePipeline(deps: PipelineDeps) {
           rt,
           context,
           { phase: "verify", attempt: 0 },
-          { costUsd: await spentCostUsd(rt, context), revisions: revisions + 1 },
+          { costUsd: await shownCostUsd(rt, context), revisions: revisions + 1 },
         );
       }),
 
@@ -752,7 +959,8 @@ export function createIssuePipeline(deps: PipelineDeps) {
               .catch((error) => log("could not request the review", { error: messageOf(error) }));
         }
 
-        const costUsd = await spentCostUsd(rt, context);
+        const costUsd = await shownCostUsd(rt, context);
+        const review = (await reviewsOf(rt, context)).findLast(({ requestId }) => requestId === task.input.requestId);
 
         const unchanged =
           state?.startHead != null && (await worktrees.headSha(repo, issue, state.branch)) === state.startHead;
@@ -763,7 +971,13 @@ export function createIssuePipeline(deps: PipelineDeps) {
         await upsertStatus(
           deps,
           { repo, issue, statusOn: state?.statusOn },
-          `${headline}\n\nCost: $${costUsd.toFixed(4)}`,
+          [
+            headline,
+            review && reviewLine(review, reviewUrl(deps.publicUrl, repo, issue)),
+            `Cost: $${costUsd.toFixed(4)}`,
+          ]
+            .filter(Boolean)
+            .join("\n\n"),
         );
 
         await advance(
@@ -778,19 +992,21 @@ export function createIssuePipeline(deps: PipelineDeps) {
       failed: async (task, rt, context) => {
         const { reason, output } = task.state.checkpoint;
 
+        await closeReview(rt, context, "failed", reason);
         await upsertStatus(deps, await statusTarget(rt, context, task.input), failureComment(reason, output));
 
         await advance(
           rt,
           context,
           { status: "terminal", outcome: { status: "failed", error: { message: reason } } },
-          { phase: "failed", lastError: reason, costUsd: await spentCostUsd(rt, context) },
+          { phase: "failed", lastError: reason, costUsd: await shownCostUsd(rt, context) },
         );
       },
     },
 
     abort: async (task, rt, context) => {
       await (await rt.conversation(rt.conversationId, context))?.abort(context);
+      await closeReview(rt, context, "aborted", "the run was stopped");
 
       // A steer withdrawn before the agent saw it is pending again, under a fresh request ID.
       await rt.commit(async (tx) => {
@@ -821,7 +1037,7 @@ export function createIssuePipeline(deps: PipelineDeps) {
         rt,
         context,
         { status: "terminal", outcome: { status: "aborted", reason: "/mike stop" } },
-        { phase: "aborted" },
+        { phase: "aborted", costUsd: await shownCostUsd(rt, context) },
       );
     },
   });

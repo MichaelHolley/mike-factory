@@ -127,6 +127,9 @@ export function createWorld(opts: {
     maxTurns: 60,
     maxCostUsd: 3,
     maxFixAttempts: 2,
+    reviewModel: { provider: "faux", modelId: "faux-1" },
+    reviewThinkingLevel: "high",
+    maxReviewCostUsd: 1,
     ...opts.config,
   };
 
@@ -170,13 +173,17 @@ export function textOf(message: Message | undefined) {
   return message.content.map((part) => (part.type === "text" ? part.text : "")).join("");
 }
 
+type Decide = (messages: Message[]) => AssistantMessage | undefined;
+
 /**
  * A model that never runs out of responses, so a restarted process can keep going. It commits hello.txt for a task,
- * says it tried for a failed verification, and wraps up after any tool result.
+ * says it tried for a failed verification, and wraps up after any tool result. `review` answers for the reviewer, which
+ * otherwise finds nothing.
  */
-export function autopilot(faux: FauxProviderHandle, decide?: (messages: Message[]) => AssistantMessage | undefined) {
+export function autopilot(faux: FauxProviderHandle, decide?: Decide, review?: Decide) {
   const respond = (context: { messages: Message[] }): AssistantMessage => {
     faux.appendResponses([respond]);
+    if (isReviewer(context.messages)) return review?.(context.messages) ?? submitReview();
     const custom = decide?.(context.messages);
     if (custom) return custom;
     const last = context.messages.at(-1);
@@ -191,6 +198,11 @@ export function autopilot(faux: FauxProviderHandle, decide?: (messages: Message[
   };
   faux.setResponses([respond]);
 }
+
+const isReviewer = (messages: Message[]) => messages.some((m) => textOf(m).startsWith("Review the change"));
+
+export const submitReview = (summary = "Looks good.", findings: object[] = []) =>
+  fauxAssistantMessage(fauxToolCall("submit_review", { summary, findings } as never), { stopReason: "toolUse" });
 
 /** Writes and commits only `path`; safe to retry after a hard exit interrupted the tool result. */
 export const commitFile = (path: string, content: string, subject = `feat: add ${path}`) =>

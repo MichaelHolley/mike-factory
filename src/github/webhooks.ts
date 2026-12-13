@@ -1,6 +1,6 @@
 import { Webhooks } from "@octokit/webhooks";
 import type { FactoryConfig } from "../config.ts";
-import { agentPrIssue, type WebhookAction } from "../contracts.ts";
+import { agentPrIssue, parseReviewFlag, type WebhookAction } from "../contracts.ts";
 
 /** Who may trigger runs; the App's installations decide which repos. */
 export type WebhookConfig = Pick<FactoryConfig, "owner" | "allowedSenderIds">;
@@ -51,9 +51,9 @@ interface ReviewCommentPayload {
   repository?: Repository;
 }
 
-type Command = { kind: "start"; instructions: string } | { kind: "stop" };
+type Command = { kind: "start"; instructions: string; agentReview?: true } | { kind: "stop" };
 
-/** Reads `/mike [text]` or `/mike stop` from the first non-empty line; following lines belong to the instructions. */
+/** Reads `/mike [--review] [text]` or `/mike stop` from the first non-empty line; following lines belong to the instructions. */
 export function parseCommand(body: string): Command | undefined {
   const [first = "", ...rest] = body.trimStart().split(/\r?\n/);
   const match = /^\/mike(?:\s+(.*))?$/i.exec(first.trimEnd());
@@ -63,7 +63,9 @@ export function parseCommand(body: string): Command | undefined {
 
   if (args.toLowerCase() === "stop") return { kind: "stop" };
 
-  return { kind: "start", instructions: [args, ...rest].join("\n").trim() };
+  const { agentReview, text } = parseReviewFlag([args, ...rest].join("\n").trim());
+
+  return { kind: "start", instructions: text, ...(agentReview && { agentReview }) };
 }
 
 export async function verifyWebhook(input: {
@@ -119,6 +121,7 @@ export async function verifyWebhook(input: {
       nodeId: payload.comment?.node_id ?? "",
       source: { type: "comment" },
       instructions: command.instructions,
+      ...(command.agentReview && { agentReview: true }),
     };
   }
 
@@ -210,6 +213,7 @@ function prFeedback(
     nodeId: trigger.nodeId,
     source: { type: "review", reviewId: trigger.reviewId },
     instructions: trigger.instructions,
+    ...(command?.kind === "start" && command.agentReview && { agentReview: true }),
   };
 }
 

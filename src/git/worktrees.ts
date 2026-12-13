@@ -209,6 +209,17 @@ export function createWorktrees(opts: {
 
     uncommitted: (repo, issue) => git(worktreePath(repo, issue), ["status", "--porcelain", "--untracked-files=all"]),
 
+    async restore(repo, issue, branch, sha) {
+      const path = worktreePath(repo, issue);
+
+      // A git command killed by `/mike stop` leaves its lock behind, and nothing else runs git here during a restore.
+      const lock = await git(path, ["rev-parse", "--path-format=absolute", "--git-path", "index.lock"]);
+      await workspace.remove(lock, { force: true }, ctx);
+
+      await git(path, ["checkout", "--force", "-B", branch, sha]);
+      await git(path, ["clean", "-ffd"]);
+    },
+
     latestCommitSubject: (repo, issue, branch) => git(worktreePath(repo, issue), ["log", "-1", "--format=%s", branch]),
 
     // Under the repo lock because a mirror fetch with `--prune` would drop the branch before it is pushed.

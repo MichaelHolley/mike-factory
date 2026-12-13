@@ -231,6 +231,14 @@ export function createServer({
     return liveList(c, (onChange) => service.watchTranscript(repo, issue, onChange));
   });
 
+  app.get("/status/:repo/:issue/reviews/stream", async (c) => {
+    const repo = c.req.param("repo");
+    const issue = Number(c.req.param("issue"));
+    if (!Number.isInteger(issue)) return c.text("not found", 404);
+
+    return liveList(c, (onChange) => service.watchReviews(repo, issue, onChange));
+  });
+
   app.get("/status/:repo/:issue/conversation", async (c) => {
     const issue = Number(c.req.param("issue"));
     if (!Number.isInteger(issue)) return c.text("not found", 404);

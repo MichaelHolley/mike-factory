@@ -1,7 +1,7 @@
 import { deflateSync } from "node:zlib";
 import { serve } from "@hono/node-server";
 import { branchName, branchSlug, type IssueService } from "../contracts.ts";
-import type { PrState, RunStatus, TranscriptItem } from "../runStatus.ts";
+import type { AgentReview, PrState, RunStatus, TranscriptItem } from "../runStatus.ts";
 import { createServer } from "../server.ts";
 import { noteFolder, uploadedFiles } from "../agent/tasks/attachments.ts";
 
@@ -205,6 +205,67 @@ const sampleConversation = (): TranscriptItem[] => [
   },
 ];
 
+const review = (id: number, minutes: number, extra: Partial<AgentReview> = {}): AgentReview => ({
+  id,
+  status: "done",
+  headSha: "3f9c2d17a0b54e6f8c1d2e3f4a5b6c7d8e9f0a1b",
+  model: "gpt-6.2-sol",
+  summary: null,
+  findings: [],
+  error: null,
+  costUsd: 0.31,
+  startedAt: ago(minutes),
+  finishedAt: ago(minutes - 4),
+  ...extra,
+});
+
+const SAMPLE_REVIEWS: Record<string, AgentReview[]> = {
+  "mike-factory/29": [
+    review(1, 290, {
+      summary:
+        "The queue position is computed correctly for a single repo, but it is **wrong once two repos share the limit**. The rendering is fine.",
+      findings: [
+        {
+          id: "1.1",
+          severity: "minor",
+          title: "The position is recomputed for every row",
+          body: "`queuePosition()` sorts all runs for each queued row. With 90 runs that is noticeable on every live update.",
+          path: "web/src/queue.ts",
+          line: 22,
+          resolution: {
+            outcome: "declined",
+            note: "At most a handful of runs are ever queued, and the sort takes microseconds.",
+          },
+        },
+        {
+          id: "1.2",
+          severity: "major",
+          title: "Queued runs of other repos are not counted",
+          body: 'The slots are shared by all repos, but the position only counts runs of the same repo:\n\n```ts\nruns.filter((run) => run.repo === repo && run.phase === "queued")\n```\n\nA run can show **1st in line** while three others go first.',
+          path: "web/src/queue.ts",
+          line: 14,
+          resolution: {
+            outcome: "fixed",
+            note: "Counted the queued runs of every repo and added a test with two repos.",
+          },
+        },
+        {
+          id: "1.3",
+          severity: "minor",
+          title: "The README still says queued runs show no position",
+          body: "The usage section describes the old behavior.",
+          path: "README.md",
+          line: null,
+          resolution: null,
+        },
+      ],
+    }),
+    review(2, 270, { summary: "The rename is complete and nothing else changed.", costUsd: 0.08 }),
+  ],
+  "docs-site/4": [review(1, 76, { status: "failed", error: "cost budget exhausted ($1.0213 of $1)", costUsd: 1.02 })],
+  "mike-factory/30": [review(1, 2, { status: "running", costUsd: 0, finishedAt: null })],
+};
+
 const LIVE_ANSWER = "Running the tests to check the toggle in both themes, then I'll commit.";
 const LIVE_OUTPUT = [
   "> vitest run",
@@ -277,7 +338,7 @@ function createMockService(): IssueService {
       updatedAt: ago(0),
       costUsd: 0.18,
     }),
-    run("mike-factory", 30, "Retry flaky webhook deliveries with exponential backoff", "fix", {
+    run("mike-factory", 30, "Retry flaky webhook deliveries with exponential backoff", "agent-review", {
       attempts: 2,
       costUsd: 1.07,
       thinkingLevel: "low",
@@ -299,7 +360,7 @@ function createMockService(): IssueService {
       prState: "open",
       startedAt: ago(90),
       updatedAt: ago(70),
-      costUsd: 0.37,
+      costUsd: 1.39,
     }),
     run("web-shop", 9, "Show delivery estimates on the product page", "merged", {
       prUrl: "https://github.com/example/web-shop/pull/14",
@@ -336,6 +397,7 @@ function createMockService(): IssueService {
     "implement",
     "verify",
     "fix",
+    "agent-review",
     "revise",
     "publish",
     "report",
@@ -393,6 +455,12 @@ function createMockService(): IssueService {
       listeners.add(listener);
 
       return { items: async () => items(k) ?? [], stop: () => void listeners.delete(listener) };
+    },
+    async watchReviews(repo, issue) {
+      const k = key(repo, issue);
+      if (!conversations.has(k)) return undefined;
+
+      return { items: async () => SAMPLE_REVIEWS[k] ?? [], stop: () => {} };
     },
     async message({ repo, issue, id, text, files = [] }) {
       const k = key(repo, issue);

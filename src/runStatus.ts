@@ -7,6 +7,7 @@ export type PipelinePhase =
   | "implement"
   | "verify"
   | "fix"
+  | "agent-review"
   | "revise"
   | "publish"
   | "report"
@@ -25,6 +26,33 @@ export type ReviewCard = {
   state: string;
   url: string;
   comments: { path: string; line: number | null; body: string; url: string }[];
+};
+
+export type ReviewFinding = {
+  /** `<review>.<finding>`, e.g. `2.1`. */
+  id: string;
+  severity: "major" | "minor";
+  title: string;
+  body: string;
+  path: string | null;
+  line: number | null;
+  /** What the implementing agent did about it; null until it answers. */
+  resolution: { outcome: "fixed" | "declined"; note: string } | null;
+};
+
+/** One review of the run's changes by a separate agent, as the run page shows it. */
+export type AgentReview = {
+  id: number;
+  status: "running" | "done" | "failed" | "aborted";
+  /** Commit the review looked at. */
+  headSha: string;
+  model: string;
+  summary: string | null;
+  findings: ReviewFinding[];
+  error: string | null;
+  costUsd: number;
+  startedAt: string;
+  finishedAt: string | null;
 };
 
 /** A file attached to a message: stored at `path`, `<folder>/<name>` under the issue's attachments, or skipped. */

@@ -11,6 +11,7 @@ import {
   Hourglass,
   MessageSquareReply,
   MessageSquareText,
+  ScanSearch,
   Wrench,
   X,
 } from "@lucide/vue";
@@ -19,7 +20,17 @@ import type { IssuePhase, PrState } from "../../src/runStatus.ts";
 
 export type StepState = "passed" | "current" | "pending";
 
-const FLOW = ["queued", "prepare", "implement", "verify", "fix", "revise", "publish", "report"] as const;
+const FLOW = [
+  "queued",
+  "prepare",
+  "implement",
+  "verify",
+  "fix",
+  "agent-review",
+  "revise",
+  "publish",
+  "report",
+] as const;
 const OUTCOMES: readonly IssuePhase[] = ["review", "merged", "closed", "failed", "aborted"];
 
 // Hue says who has the run: muted while it waits, blue while mike writes code, amber while it checks and wraps up, then the outcome. The icon names the step.
@@ -29,6 +40,7 @@ export const stepLook: Record<IssuePhase, { icon: Component; hue: string }> = {
   implement: { icon: Code, hue: "text-run" },
   verify: { icon: FlaskConical, hue: "text-wrap" },
   fix: { icon: Wrench, hue: "text-wrap" },
+  "agent-review": { icon: ScanSearch, hue: "text-wrap" },
   revise: { icon: MessageSquareReply, hue: "text-wrap" },
   publish: { icon: GitPullRequestArrow, hue: "text-wrap" },
   report: { icon: MessageSquareText, hue: "text-wrap" },

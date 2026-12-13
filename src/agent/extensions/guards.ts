@@ -13,7 +13,7 @@ import {
 } from "@earendil-works/pi-durable";
 import { posix } from "node:path";
 import type { FactoryConfig } from "../../config.ts";
-import { IssueState } from "../docs.ts";
+import { runOf } from "../docs.ts";
 
 const GIT_OPTIONS = String.raw`(?:\s+(?:-C|-c|--git-dir|--work-tree)\s+\S+|\s+-\S+)*`;
 const COMMAND_START = String.raw`(?:^|[\s;&|(\`])`;
@@ -109,6 +109,7 @@ export const totalCostUsd = (usage: Readonly<UsageState> | undefined) =>
     : 0;
 
 export type Budgets = Pick<FactoryConfig, "maxTurns" | "maxCostUsd">;
+export type RunBudgets = Budgets & Pick<FactoryConfig, "maxReviewCostUsd">;
 
 export function budgetBreach(budgets: Budgets, spent: { turns: number; costUsd: number }): string | undefined {
   if (spent.turns >= budgets.maxTurns)
@@ -128,18 +129,22 @@ export const spentSince = (messages: readonly Message[], costUsd: number, from: 
   costUsd: Math.max(0, costUsd - (from?.costUsd ?? 0)),
 });
 
-/** Why the current run must stop spending, or undefined while it is within its budgets. */
+/** Why the run, or its reviewer, must stop spending, or undefined while it is within its budgets. */
 export async function runBudgetBreach(
   read: DocumentReader,
   conversationId: ConversationId,
   messages: readonly Message[],
   context: Context,
-  budgets: Budgets,
+  budgets: RunBudgets,
 ): Promise<string | undefined> {
-  const state = await read.snapshot(IssueState, conversationId, context);
+  const { state, isReviewer } = await runOf(read, conversationId, context);
   if (!state?.repo) return undefined;
 
   const costUsd = totalCostUsd(await read.snapshot(UsageDoc, conversationId, context));
+
+  // A reviewer's conversation holds one review, so all of its spend counts.
+  if (isReviewer)
+    return budgetBreach({ ...budgets, maxCostUsd: budgets.maxReviewCostUsd }, spentSince(messages, costUsd, null));
 
   return budgetBreach(budgets, spentSince(messages, costUsd, state.budgetFrom));
 }
@@ -161,7 +166,7 @@ const PATH_TOOLS = new Set(["read", "write", "edit"]);
  * settles unanswered and the pipeline reports the breach.
  */
 export function createGuards(opts: {
-  config: Budgets;
+  config: RunBudgets;
   abortTask: (id: TaskId) => void;
   attachmentsPath: (repo: string, issue: number) => string;
 }) {
@@ -170,7 +175,7 @@ export function createGuards(opts: {
     hooks: [
       hook(ToolTask, {
         beforeTool: async (call, api, context) => {
-          const state = await api.snapshot(IssueState, api.conversationId, context);
+          const { state } = await runOf(api, api.conversationId, context);
           if (!state || state.worktreePath === "") return undefined;
 
           const args = call.arguments as { command?: unknown; path?: unknown };

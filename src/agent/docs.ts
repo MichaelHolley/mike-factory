@@ -1,7 +1,8 @@
-import { defineDoc, defineDocFamily, type ConversationId } from "@earendil-works/pi-durable";
+import type { Context } from "@earendil-works/chord/context";
+import { defineDoc, defineDocFamily, type ConversationId, type DocumentReader } from "@earendil-works/pi-durable";
 import type { RepoSettings } from "../config.ts";
 import type { ReviewFeedback } from "../contracts.ts";
-import type { PipelinePhase, PrState, StoredFile } from "../runStatus.ts";
+import type { AgentReview, PipelinePhase, PrState, StoredFile } from "../runStatus.ts";
 import type { RunStart } from "./extensions/guards.ts";
 
 export type { PipelinePhase };
@@ -57,6 +58,8 @@ export type IssueStateValue = {
   startHead?: string | null;
   /** Conversation spend when the run started, so budgets count per run. */
   budgetFrom?: RunStart | null;
+  /** The owner asked for an agent review with `--review`; cleared when that review starts. */
+  reviewRequested?: boolean;
 };
 
 export const IssueState = defineDoc<IssueStateValue>({
@@ -136,6 +139,49 @@ export const ReviewReplies = defineDoc<{ items: ReviewReply[] }>({
   initial: () => ({ items: [] }),
   checkpointWhen: () => false,
 });
+
+/** `conversationId` is the reviewer's own conversation. */
+export type AgentReviewItem = AgentReview & {
+  /** The run's `requestId`, since each run is reviewed once. */
+  requestId: string;
+  conversationId: number;
+  /** The worktree may hold the reviewer's changes until it is reset to `headSha`. */
+  needsRestore: boolean;
+};
+
+/** On the issue conversation: every agent review of the issue's changes, oldest first. */
+export const AgentReviews = defineDoc<{ items: AgentReviewItem[] }>({
+  kind: "app.agentReviews",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ items: [] }),
+  checkpointWhen: () => false,
+});
+
+/** On a reviewer's conversation: the issue conversation it works for. */
+export const ReviewScope = defineDoc<{ parent: number | null }>({
+  kind: "app.reviewScope",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "initial",
+  initial: () => ({ parent: null }),
+  checkpointWhen: () => false,
+});
+
+/** The run `conversationId` works for. A reviewer has no `IssueState` of its own, or it would be listed as a run. */
+export async function runOf(read: Pick<DocumentReader, "snapshot">, conversationId: ConversationId, context: Context) {
+  const parent = (await read.snapshot(ReviewScope, conversationId, context))?.parent ?? null;
+  const issueConversation = parent === null ? conversationId : asConversationId(parent);
+
+  return {
+    isReviewer: parent !== null,
+    issueConversation,
+    state: await read.snapshot(IssueState, issueConversation, context),
+  };
+}
 
 /** Entry kind of a delivered note; its data is `{ id, text, review?, files? }` and its model message is the note prompt. */
 export const HUMAN_ENTRY = "app.human";

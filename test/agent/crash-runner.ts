@@ -89,6 +89,13 @@ const attachmentMessages = await Promise.all(
     ).length;
   }),
 );
-console.log(JSON.stringify({ outcomes: outcomes.map((outcome) => outcome.status), attachmentMessages }));
+const reviews = await Promise.all(
+  runs.map(async ({ repo, issue }) => {
+    const watch = (await service.watchReviews(repo, issue, () => {}))!;
+    watch.stop();
+    return (await watch.items()).map((item) => item.status);
+  }),
+);
+console.log(JSON.stringify({ outcomes: outcomes.map((outcome) => outcome.status), attachmentMessages, reviews }));
 await harness.close(ctx);
 process.exit(0);

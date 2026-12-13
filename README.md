@@ -6,6 +6,7 @@ A self-hosted coding agent that turns a GitHub issue into a pull request. Commen
 
 - `/mike` starts a run on the issue and requests your review on its PR; `/mike <text>` adds instructions.
 - `/mike` on an issue with an open agent PR continues on that PR.
+- `/mike --review <text>` on an issue with an open agent PR, or on that PR, also has the change reviewed by a second agent.
 - `/mike stop` aborts the run.
 - On mike's PR, request changes or comment `/mike <text>` (including inline) to have it revise the PR. It replies in the threads and re-requests your review.
 
@@ -15,8 +16,9 @@ Progress appears in a single status comment on the issue, or on the PR for runs 
 
 ## How it works
 
-- A GitHub App webhook starts a durable run per issue: prepare, implement, verify, publish, report.
+- A GitHub App webhook starts a durable run per issue: prepare, implement, verify, agent review, publish, report.
 - The agent edits and commits locally; the pipeline runs the repo's checks and pushes only verified commits.
+- Before a PR opens, a second agent reviews the change in its own session. The first agent fixes each finding or declines it with a reason; the run page's **Agent review** tab shows them all.
 - Run state lives in SQLite, so a restart resumes where it left off and still opens exactly one PR.
 - Each repo sets its setup command and checks in a `.mike.yaml`; the factory sets the model and budgets.
 - The repo's root `AGENTS.md` (else `CLAUDE.md`, else `README.md`) is part of the agent's system prompt.

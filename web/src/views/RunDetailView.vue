@@ -2,13 +2,12 @@
 import { computed } from "vue";
 import { ChevronRight, CircleAlert, SearchX } from "@lucide/vue";
 import { RouterLink, useRoute } from "vue-router";
-import ConversationLog from "../components/ConversationLog.vue";
 import CopyButton from "../components/CopyButton.vue";
 import EmptyState from "../components/EmptyState.vue";
 import ErrorBanner from "../components/ErrorBanner.vue";
-import MessageComposer from "../components/MessageComposer.vue";
 import PhaseTrack from "../components/PhaseTrack.vue";
 import RunFacts from "../components/RunFacts.vue";
+import RunTabs from "../components/RunTabs.vue";
 import { useNow } from "../composables/useNow.ts";
 import { useRuns } from "../composables/useRuns.ts";
 
@@ -58,11 +57,7 @@ const run = computed(() =>
             >{{ run.lastError }}</pre>
         </section>
 
-        <!-- Scope the desktop sticky composer to the conversation, below the run details. -->
-        <div class="flow-root">
-          <ConversationLog :repo="run.repo" :issue="String(run.issue)" />
-          <MessageComposer :repo="run.repo" :issue="String(run.issue)" :phase="run.phase" />
-        </div>
+        <RunTabs :key="`${run.repo}/${run.issue}`" :run :now />
       </div>
     </div>
   </template>

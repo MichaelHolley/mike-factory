@@ -13,6 +13,9 @@ describe("loadFactoryConfig", () => {
       maxTurns: 60,
       maxCostUsd: 3,
       maxFixAttempts: 2,
+      reviewModel: { provider: "openrouter", modelId: "anthropic/claude-haiku-5.5" },
+      reviewThinkingLevel: "high",
+      maxReviewCostUsd: 1,
     });
   });
 
@@ -31,6 +34,9 @@ describe("loadFactoryConfig", () => {
       MAX_TURNS: "10",
       MAX_COST_USD: "0.5",
       MAX_FIX_ATTEMPTS: "0",
+      REVIEW_MODEL: "openai/gpt-6-luna",
+      REVIEW_THINKING_LEVEL: "medium",
+      MAX_REVIEW_COST_USD: "0.25",
     });
 
     expect(config).toMatchObject({
@@ -39,6 +45,9 @@ describe("loadFactoryConfig", () => {
       maxTurns: 10,
       maxCostUsd: 0.5,
       maxFixAttempts: 0,
+      reviewModel: { provider: "openrouter", modelId: "openai/gpt-6-luna" },
+      reviewThinkingLevel: "medium",
+      maxReviewCostUsd: 0.25,
     });
   });
 

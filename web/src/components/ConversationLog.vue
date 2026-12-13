@@ -107,8 +107,8 @@ const TEXT: Record<Exclude<Message["kind"], "user">, string> = {
 
 <template>
   <section>
-    <header class="mb-3 flex items-center justify-between gap-4">
-      <h2 class="text-base">Conversation</h2>
+    <header class="mb-3 flex items-center justify-end">
+      <h2 class="sr-only">Conversation</h2>
       <IconButton
         v-if="loaded && !error"
         :icon="Download"
