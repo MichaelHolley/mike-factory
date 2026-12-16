@@ -97,8 +97,11 @@ async function main() {
   if (!useFaux && !models.getModel("openrouter", factoryConfig.model.modelId))
     throw new Error(`MODEL ${factoryConfig.model.modelId} is not a known OpenRouter model`);
 
+  if (!useFaux && !models.getModel("openrouter", factoryConfig.reviewModel.modelId))
+    throw new Error(`REVIEW_MODEL ${factoryConfig.reviewModel.modelId} is not a known OpenRouter model`);
+
   const nameBranch = branchModel ? createBranchNamer({ models, model: branchModel, log }) : titleBranchNamer;
-  const config = model ? { ...factoryConfig, model } : factoryConfig;
+  const config = model ? { ...factoryConfig, model, reviewModel: model } : factoryConfig;
 
   await mkdir(dataDir, { recursive: true });
   const storage = await openNodeSqliteStorage(join(dataDir, "agent.sqlite"));
@@ -160,6 +163,7 @@ async function main() {
     log("listening", {
       port: info.port,
       model: config.model.modelId,
+      reviewModel: config.reviewModel.modelId,
       branchModel: branchModel?.id ?? "issue title",
       skills: skills.map((skill) => skill.name),
     }),

@@ -10,6 +10,6 @@ export const router = createRouter({
     { path: "/", component: RunListView },
     { path: "/finished", component: FinishedRunsView },
     { path: "/metrics", component: MetricsView },
-    { path: "/runs/:repo/:issue", component: RunDetailView },
+    { path: "/runs/:repo/:issue/:tab(review)?", component: RunDetailView },
   ],
 });

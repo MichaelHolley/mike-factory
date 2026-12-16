@@ -1,4 +1,4 @@
-import type { PrState, RunStatus, TranscriptItem } from "./runStatus.ts";
+import type { AgentReview, PrState, RunStatus, TranscriptItem } from "./runStatus.ts";
 
 export const branchName = (issue: number, slug: string) => `mike/${issue}-${slug}`;
 /** Branch of conversations started before branches were named by the model. */
@@ -38,6 +38,13 @@ export function agentPrIssue(head: { ref?: string; fromFork: boolean }): { issue
   if (head.fromFork) return { reason: "pull request comes from a fork" };
 
   return { issue };
+}
+
+/** Splits a leading `--review`, the owner's request for an agent review, from the instructions after it. */
+export function parseReviewFlag(text: string): { agentReview: boolean; text: string } {
+  const rest = /^--review(?:\s+([\s\S]*))?$/i.exec(text.trim());
+
+  return rest ? { agentReview: true, text: rest[1] ?? "" } : { agentReview: false, text };
 }
 
 export interface IssueData {
@@ -143,6 +150,8 @@ export interface WorktreeInfo {
   branch: string;
   /** False when an existing worktree was reused (resume after crash or a repeated `/mike` command). */
   created: boolean;
+  /** The branch was already in the clone, so it can hold commits of an earlier run even when the worktree is new. */
+  branchKept: boolean;
 }
 
 /**
@@ -172,6 +181,11 @@ export interface Worktrees {
   trustedFile(repo: string, branch: string, path: string): Promise<string | undefined>;
   /** `git status --porcelain` of the worktree: uncommitted, non-ignored changes, empty when clean. */
   uncommitted(repo: string, issue: number): Promise<string>;
+  /**
+   * Puts the worktree back on `branch` at `sha`: drops later commits, uncommitted changes and untracked files, and keeps
+   * ignored ones. Rejects when the branch ends up elsewhere. Idempotent.
+   */
+  restore(repo: string, issue: number, branch: string, sha: string): Promise<void>;
   /** Pushes `branch` (and only that ref) to origin. Idempotent. */
   push(repo: string, branch: string, defaultBranch: string): Promise<void>;
   /** Commit the issue branch points at. */
@@ -190,9 +204,18 @@ export interface Worktrees {
   prune(repo: string): Promise<void>;
 }
 
+/** `agentReview`: the command asked for a review by a second agent. */
 export type WebhookAction =
   /** `requestId` is `comment-<id>` of the triggering comment, so a redelivered webhook maps to the same run. */
-  | { kind: "start"; repo: string; issue: number; requestId: string; instructions: string; reviewer: string }
+  | {
+      kind: "start";
+      repo: string;
+      issue: number;
+      requestId: string;
+      instructions: string;
+      reviewer: string;
+      agentReview?: boolean;
+    }
   | { kind: "stop"; repo: string; issue: number; requestId: string }
   /** An agent PR was merged, closed or reopened. */
   | { kind: "pr-state"; repo: string; issue: number; branch: string; state: PrState }
@@ -209,6 +232,7 @@ export type WebhookAction =
       nodeId: string;
       source: { type: "review"; reviewId: number } | { type: "comment" };
       instructions: string;
+      agentReview?: boolean;
     }
   | { kind: "pr-stop"; repo: string; pr: number }
   | { kind: "ignore"; reason: string };
@@ -220,6 +244,9 @@ export type TranscriptWatch = {
   stop(): void;
 };
 
+/** A live view of the issue's agent reviews, oldest first, held until `stop()`. */
+export type ReviewsWatch = { items(): Promise<AgentReview[]>; stop(): void };
+
 /** What the HTTP server calls. Implemented by the Pi Durable layer. */
 export interface IssueService {
   start(action: Extract<WebhookAction, { kind: "start" }>): Promise<void>;
@@ -229,7 +256,8 @@ export interface IssueService {
   /**
    * Stores an owner message from the run page. A live pipeline steers it into the agent's work (`steered`); otherwise
    * it starts a follow-up run on the same conversation and branch (`started`). Either `text` or `files` may be empty, not
-   * both. A repeated `id` adds nothing, and its files overwrite the ones stored before.
+   * both. A repeated `id` adds nothing, and its files overwrite the ones stored before. A leading `--review` in `text`
+   * asks for an agent review.
    */
   message(message: {
     repo: string;
@@ -260,4 +288,6 @@ export interface IssueService {
   subscribeStatus(listener: () => void): () => void;
   /** Watches the issue's conversation, calling `listener` after it may have changed; undefined when the issue has none. */
   watchTranscript(repo: string, issue: number, listener: () => void): Promise<TranscriptWatch | undefined>;
+  /** Watches the issue's agent reviews, calling `listener` after they changed; undefined when the issue has no run. */
+  watchReviews(repo: string, issue: number, listener: () => void): Promise<ReviewsWatch | undefined>;
 }

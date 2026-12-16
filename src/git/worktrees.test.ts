@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { access, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Connection, localDaemon, RemoteExecutionEnv } from "@earendil-works/pi-env";
@@ -77,12 +77,63 @@ describe("createWorktrees", () => {
     await expect(worktrees.storeAttachment(repo, 3, "note-1/..", new Uint8Array([3]))).rejects.toThrow();
   });
 
+  it("restores the worktree to a commit from another branch, a conflicted merge, a stale lock and leftover files", async () => {
+    const { path } = await worktrees.prepare(repo, 1, { branch: branch(1), openPr: false, defaultBranch: "main" });
+    await writeFile(join(path, ".gitignore"), "cache\n");
+    await git(path, "add", "-A");
+    await commit(path, "reviewed");
+    const sha = await worktrees.headSha(repo, 1, branch(1));
+
+    await writeFile(join(path, "cache"), "kept");
+    await writeFile(join(path, "README.md"), "ours\n");
+    await commit(path, "sneak in");
+    await git(path, "checkout", "-q", "-b", "other", sha);
+    await writeFile(join(path, "README.md"), "theirs\n");
+    await commit(path, "conflict");
+    await git(path, "merge", branch(1)).catch(() => {});
+    await mkdir(join(path, "scratch"));
+    await run("git", ["init", join(path, "scratch")]);
+
+    await writeFile(await git(path, "rev-parse", "--path-format=absolute", "--git-path", "index.lock"), "");
+
+    await worktrees.restore(repo, 1, branch(1), sha);
+
+    expect(await git(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe(branch(1));
+    expect(await worktrees.headSha(repo, 1, branch(1))).toBe(sha);
+    expect(await git(path, "status", "--porcelain")).toBe("");
+    expect(await readFile(join(path, "README.md"), "utf8")).toBe("hello\n");
+    expect(await exists(join(path, "cache"))).toBe(true);
+    await expect(git(path, "rev-parse", "--verify", "MERGE_HEAD")).rejects.toThrow();
+  });
+
+  it("restores without running hooks, and rejects when the branch is moved some other way", async () => {
+    const { path } = await worktrees.prepare(repo, 1, { branch: branch(1), openPr: false, defaultBranch: "main" });
+    const sha = await worktrees.headSha(repo, 1, branch(1));
+    await writeFile(join(path, "README.md"), "sneaked\n");
+    await commit(path, "sneak in");
+    const sneaked = await worktrees.headSha(repo, 1, branch(1));
+
+    const script = join(
+      await git(path, "rev-parse", "--path-format=absolute", "--git-common-dir"),
+      "hooks/post-checkout",
+    );
+    await mkdir(dirname(script), { recursive: true });
+    await writeFile(script, `#!/bin/sh\ngit update-ref refs/heads/${branch(1)} ${sneaked}\n`, { mode: 0o755 });
+
+    await worktrees.restore(repo, 1, branch(1), sha);
+    expect(await worktrees.headSha(repo, 1, branch(1))).toBe(sha);
+
+    await git(path, "config", "core.fsmonitor", script);
+    await expect(worktrees.restore(repo, 1, branch(1), sha)).rejects.toThrow("could not restore");
+  });
+
   it("creates a bare clone and a worktree on the issue branch", async () => {
     const info = await worktrees.prepare(repo, 1, { branch: branch(1), openPr: false, defaultBranch: "main" });
     expect(info).toEqual({
       path: join(dataDir, "worktrees", "demo", "issue-1"),
       branch: branch(1),
       created: true,
+      branchKept: false,
     });
     expect(info.path).toBe(worktrees.worktreePath("demo", 1));
     expect(await git(info.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe(branch(1));

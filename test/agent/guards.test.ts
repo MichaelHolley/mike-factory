@@ -1,10 +1,14 @@
 import type { Message } from "@earendil-works/pi-ai";
+import type { DocumentReader } from "@earendil-works/pi-durable";
 import { describe, expect, it } from "vitest";
+import { asConversationId, IssueState, ReviewScope } from "../../src/agent/docs.ts";
+import { ctx } from "./support.ts";
 import {
   bashViolation,
   budgetBreach,
   pathOutside,
   pathToolViolation,
+  runBudgetBreach,
   spentSince,
   totalCostUsd,
 } from "../../src/agent/extensions/guards.ts";
@@ -114,6 +118,23 @@ describe("budget", () => {
     const earlier = [turn(1), turn(2), turn(3), turn(4)];
     expect(budgetBreach(limits, spentSince([...earlier, turn(10)], 1.5, null))).toBeDefined();
     expect(spentSince([...earlier, turn(10)], 1.5, { at: 10, costUsd: 1 })).toEqual({ turns: 1, costUsd: 0.5 });
+  });
+
+  it("gives a reviewer its own cost budget, from the first dollar", async () => {
+    const [issue, reviewer] = [asConversationId(1), asConversationId(2)];
+    const read = {
+      snapshot: async (doc: unknown, id: unknown) => {
+        if (doc === ReviewScope) return id === reviewer ? { parent: issue } : undefined;
+        if (doc === IssueState) return id === issue ? { repo: "demo", budgetFrom: { at: 0, costUsd: 0.5 } } : undefined;
+        return { models: { m: { cost: { total: 0.4 } } }, tools: {} };
+      },
+    } as unknown as DocumentReader;
+    const budgets = { ...limits, maxReviewCostUsd: 0.3 };
+
+    expect(await runBudgetBreach(read, issue, [], ctx, budgets)).toBeUndefined();
+    expect(await runBudgetBreach(read, reviewer, [], ctx, budgets)).toContain(
+      "cost budget exhausted ($0.4000 of $0.3)",
+    );
   });
 
   it("keeps counting the run's turns after compaction drops earlier ones from the context", () => {

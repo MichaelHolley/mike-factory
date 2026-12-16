@@ -180,15 +180,20 @@ export function createWorktrees(opts: {
         const bare = barePath(repo);
 
         await fetchMirror(repo);
+
+        // A new clone copies the remote's branches, which hold nothing unpublished.
+        const cloned = await exists(join(bare, "HEAD"));
         await ensureRepo(repo);
         await git(bare, ["fetch", "--prune", "origin"]);
 
-        if (await exists(path)) return { path, branch, created: false };
+        if (await exists(path)) return { path, branch, created: false, branchKept: true };
 
         await createDir(dirname(path));
         await git(bare, ["worktree", "prune"]);
 
-        if (await refExists(repo, `refs/heads/${branch}`)) {
+        const branchExists = await refExists(repo, `refs/heads/${branch}`);
+
+        if (branchExists) {
           await git(bare, ["worktree", "add", path, branch]);
         } else {
           // A closed PR's branch may survive on the remote, already squash-merged, so only an open one is continued.
@@ -196,7 +201,7 @@ export function createWorktrees(opts: {
           await git(bare, ["worktree", "add", "-b", branch, path, `origin/${base}`]);
         }
 
-        return { path, branch, created: true };
+        return { path, branch, created: true, branchKept: cloned && branchExists };
       }),
 
     async trustedFile(repo, branch, path) {
@@ -208,6 +213,21 @@ export function createWorktrees(opts: {
     },
 
     uncommitted: (repo, issue) => git(worktreePath(repo, issue), ["status", "--porcelain", "--untracked-files=all"]),
+
+    async restore(repo, issue, branch, sha) {
+      const path = worktreePath(repo, issue);
+
+      // A git command killed by `/mike stop` leaves its lock behind, and nothing else runs git here during a restore.
+      const lock = await git(path, ["rev-parse", "--path-format=absolute", "--git-path", "index.lock"]);
+      await workspace.remove(lock, { force: true }, ctx);
+
+      await git(path, ["-c", "core.hooksPath=/dev/null", "checkout", "--force", "-B", branch, sha]);
+      await git(path, ["clean", "-ffd"]);
+
+      // Hooks are not the only git config that runs commands, and what the branch points at is what gets published.
+      const head = await git(path, ["rev-parse", `refs/heads/${branch}`]);
+      if (head !== sha) throw new Error(`could not restore ${branch} to ${sha}: it is at ${head}`);
+    },
 
     latestCommitSubject: (repo, issue, branch) => git(worktreePath(repo, issue), ["log", "-1", "--format=%s", branch]),
 

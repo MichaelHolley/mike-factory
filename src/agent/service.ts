@@ -14,9 +14,10 @@ import {
   type Storage,
   type TaskId,
 } from "@earendil-works/pi-durable";
-import { agentPrIssue, issueKey, type IssueService } from "../contracts.ts";
+import { agentPrIssue, issueKey, parseReviewFlag, type IssueService } from "../contracts.ts";
 import type { IssuePhase, PrState, RunStatus } from "../runStatus.ts";
 import {
+  AgentReviews,
   asConversationId,
   HUMAN_ENTRY,
   IssueIndex,
@@ -40,6 +41,9 @@ const INSTRUCTIONS = [
   "Add or update tests only where the repository already has them. Never set up a test framework, test config or test scripts in a project that has no tests, unless the issue or the repository owner asks for tests.",
   "After you finish, the pipeline runs the repository's configured checks on your committed work and, if one fails, sends you its output so you can fix it.",
 ].join("\n");
+
+/** Stands in for the text of a bare `--review`, which asks for no changes. */
+const REVIEW_ONLY = "Have the change reviewed as it is. Make no changes before the review.";
 
 const HISTORY_PAGE = 200;
 
@@ -147,7 +151,11 @@ export function createIssueService(opts: {
   const launch = async (
     conversationId: ConversationId | undefined,
     input: PipelineInput,
-    { statusOn = null, reviewer = "" }: { statusOn?: number | null; reviewer?: string } = {},
+    {
+      statusOn = null,
+      reviewer = "",
+      agentReview = false,
+    }: { statusOn?: number | null; reviewer?: string; agentReview?: boolean } = {},
   ) => {
     const { repo, issue, requestId } = input;
     const key = issueKey(config.owner, repo, issue);
@@ -202,6 +210,7 @@ export function createIssueService(opts: {
         startedAt: now,
         updatedAt: now,
         ...(reviewer && { reviewer }),
+        ...(agentReview && { reviewRequested: true }),
       });
     }, context);
 
@@ -211,11 +220,12 @@ export function createIssueService(opts: {
   /**
    * Adds a note unless one with its `id` exists, and reports whether the issue's pipeline is live. One commit, so the
    * pipeline either sees the note before it ends or is already terminal here. `reviewer` is the login to re-request.
+   * `agentReview` asks for a review of the changes the note leads to.
    */
   const addNote = async (
     conversation: Conversation,
     note: Pick<Note, "id" | "text" | "review" | "files">,
-    pr?: { number: number; reviewer: string },
+    { pr, agentReview }: { pr?: { number: number; reviewer: string }; agentReview?: boolean },
   ) =>
     conversation.commit(async (tx) => {
       const notes = await tx.doc(IssueNotes, conversation.id);
@@ -224,6 +234,7 @@ export function createIssueService(opts: {
 
       const state = await tx.doc(IssueState, conversation.id);
       if (pr && !existing) Object.assign(state, { prNumber: pr.number, reviewer: pr.reviewer });
+      if (agentReview && !existing) state.reviewRequested = true;
 
       const task = state.pipelineTaskId == null ? undefined : await tx.task(state.pipelineTaskId as TaskId);
       return { live: task !== undefined && task.state.status !== "terminal", pending: !existing?.deliveredAt };
@@ -294,7 +305,7 @@ export function createIssueService(opts: {
   };
 
   return {
-    start: ({ repo, issue, requestId, instructions, reviewer }) =>
+    start: ({ repo, issue, requestId, instructions, reviewer, agentReview }) =>
       mutex.run(async () => {
         const { key, conversationId, state } = await lookup(repo, issue);
         if (state?.requestId === requestId) return log("start ignored: request already handled", { key, requestId });
@@ -303,7 +314,11 @@ export function createIssueService(opts: {
           return log("start ignored: pipeline already running", { key, requestId });
         }
 
-        await launch(conversationId, { repo, issue, requestId, instructions, trigger: "comment" }, { reviewer });
+        await launch(
+          conversationId,
+          { repo, issue, requestId, instructions, trigger: "comment" },
+          { reviewer, agentReview },
+        );
       }),
 
     message: ({ repo, issue, id, text, files = [] }) =>
@@ -320,11 +335,14 @@ export function createIssueService(opts: {
         for (const [index, { bytes }] of files.entries())
           await worktrees.storeAttachment(repo, issue, stored[index]!.path, bytes);
 
-        const { live, pending } = await addNote(conversation, {
-          id,
-          text,
-          ...(stored.length > 0 && { files: stored }),
-        });
+        const { agentReview, text: request } = parseReviewFlag(text);
+        const bare = agentReview && !request && files.length === 0;
+
+        const { live, pending } = await addNote(
+          conversation,
+          { id, text: bare ? REVIEW_ONLY : request, ...(stored.length > 0 && { files: stored }) },
+          { agentReview },
+        );
         if (live) return "steered";
 
         // A retry of a message that was already delivered has nothing left to start.
@@ -358,10 +376,12 @@ export function createIssueService(opts: {
           action.source.type === "review"
             ? await github.getReviewFeedback(repo, number, action.source.reviewId)
             : undefined;
+        const bare = action.agentReview && !action.instructions && !review;
+
         const { live, pending } = await addNote(
           conversation,
-          { id, text: action.instructions, ...(review && { review }) },
-          { number, reviewer: action.reviewer },
+          { id, text: bare ? REVIEW_ONLY : action.instructions, ...(review && { review }) },
+          { pr: { number, reviewer: action.reviewer }, agentReview: action.agentReview },
         );
         if (live) return log("feedback steered into the live run", { key, id });
 
@@ -476,5 +496,36 @@ export function createIssueService(opts: {
       ),
 
     watchTranscript,
+
+    async watchReviews(repo, issue, listener) {
+      const { conversationId } = await lookup(repo, issue);
+      if (conversationId === undefined) return undefined;
+
+      const stop = observeChanges(
+        harness,
+        (change) =>
+          change.type === "document" &&
+          change.conversationId === conversationId &&
+          change.record.kind === AgentReviews.definition.kind,
+        listener,
+      );
+
+      return {
+        async items() {
+          const reviews = await harness.snapshot(AgentReviews, conversationId, context);
+
+          return (reviews?.items ?? []).map(
+            ({
+              requestId: _requestId,
+              conversationId: _conversationId,
+              needsRestore: _needsRestore,
+              draft: _draft,
+              ...review
+            }) => review,
+          );
+        },
+        stop,
+      };
+    },
   };
 }

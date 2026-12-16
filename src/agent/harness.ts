@@ -32,7 +32,7 @@ export async function openAgentHarness(
   const log = opts.deps.log ?? (() => {});
   const holder: { harness?: Harness } = {};
 
-  const { registry, pipeline } = createAgentRegistry(opts.deps, {
+  const { registry, pipeline, defaultExtensions } = createAgentRegistry(opts.deps, {
     crashAt: opts.crashAt,
     abortTask: (id) => {
       holder.harness?.abortTask(id, context).catch((error) => log("abortTask failed", { error: String(error) }));
@@ -43,6 +43,7 @@ export async function openAgentHarness(
     {
       models: opts.models,
       registry,
+      settings: { extensions: defaultExtensions },
       env: ({ cwd }) => (cwd === undefined ? undefined : capReads(opts.deps.env(cwd))),
       onReport: ({ error, ...info }) =>
         log("harness report", {

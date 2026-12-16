@@ -1,5 +1,5 @@
 import { defineExtension, section } from "@earendil-works/pi-durable";
-import { IssueState } from "../docs.ts";
+import { runOf } from "../docs.ts";
 
 export const MAX_DOC_CHARS = 20_000;
 const CONTEXT_FILES = ["AGENTS.md", "CLAUDE.md", "README.md"];
@@ -10,20 +10,23 @@ export function createRepoContext(owner: string) {
     name: "repo-context",
     sections: [
       section("repository", async (input, context) => {
-        const state = await input.read.snapshot(IssueState, input.conversationId, context);
+        const { state, isReviewer } = await runOf(input.read, input.conversationId, context);
         const settings = state?.settings;
         if (!state || !settings) return undefined;
 
         return [
           `Repository: ${owner}/${state.repo} (default branch ${settings.defaultBranch}), working on issue #${state.issue} on branch ${state.branch}.`,
-          `To catch up with the default branch, merge \`origin/${settings.defaultBranch}\`, fetched when this round started; the local \`${settings.defaultBranch}\` branch is stale. Don't rebase: published commits can't be rewritten.`,
+          !isReviewer &&
+            `To catch up with the default branch, merge \`origin/${settings.defaultBranch}\`, fetched when this round started; the local \`${settings.defaultBranch}\` branch is stale. Don't rebase: published commits can't be rewritten.`,
           `Install: ${settings.setup ?? "none"}`,
           `Checks: ${settings.checks.join(" && ") || "none"}`,
-          "The pipeline runs the checks itself after you finish and sends you any failure output.",
-        ].join("\n");
+          !isReviewer && "The pipeline runs the checks itself after you finish and sends you any failure output.",
+        ]
+          .filter(Boolean)
+          .join("\n");
       }),
       section("project-instructions", async (input, context) => {
-        const state = await input.read.snapshot(IssueState, input.conversationId, context);
+        const { state } = await runOf(input.read, input.conversationId, context);
         const env = input.env;
         if (!state || !env) return undefined;
 

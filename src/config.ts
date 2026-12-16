@@ -15,6 +15,10 @@ export interface FactoryConfig {
   maxTurns: number;
   maxCostUsd: number;
   maxFixAttempts: number;
+  /** Reviews each change before its PR opens. */
+  reviewModel: ModelChoice;
+  reviewThinkingLevel: ModelThinkingLevel;
+  maxReviewCostUsd: number;
 }
 
 /** A target repo's own settings, from `.mike.yaml` on its default branch. */
@@ -26,6 +30,7 @@ export type RepoSettings = {
 export const REPO_SETTINGS_FILE = ".mike.yaml";
 
 export const DEFAULT_MODEL_ID = "openai/gpt-6.1-sol";
+export const DEFAULT_REVIEW_MODEL_ID = "anthropic/claude-haiku-5.5";
 
 const THINKING_LEVELS = [
   "off",
@@ -78,10 +83,10 @@ const senderIds = (env: Env) => {
   return ids.map(Number);
 };
 
-const thinkingLevel = (env: Env): ModelThinkingLevel => {
-  const value = env.THINKING_LEVEL?.trim() || "high";
+const thinkingLevel = (env: Env, name: string): ModelThinkingLevel => {
+  const value = env[name]?.trim() || "high";
   const level = THINKING_LEVELS.find((candidate) => candidate === value);
-  if (!level) throw new Error(`THINKING_LEVEL must be one of ${THINKING_LEVELS.join(", ")}`);
+  if (!level) throw new Error(`${name} must be one of ${THINKING_LEVELS.join(", ")}`);
 
   return level;
 };
@@ -92,10 +97,13 @@ export function loadFactoryConfig(env: Env): FactoryConfig {
     owner: required(env, "OWNER"),
     allowedSenderIds: senderIds(env),
     model: { provider: "openrouter", modelId: env.MODEL?.trim() || DEFAULT_MODEL_ID },
-    thinkingLevel: thinkingLevel(env),
+    thinkingLevel: thinkingLevel(env, "THINKING_LEVEL"),
     maxTurns: positiveNumber(env, "MAX_TURNS", 60, true),
     maxCostUsd: positiveNumber(env, "MAX_COST_USD", 3, false),
     maxFixAttempts: maxFixAttempts(env),
+    reviewModel: { provider: "openrouter", modelId: env.REVIEW_MODEL?.trim() || DEFAULT_REVIEW_MODEL_ID },
+    reviewThinkingLevel: thinkingLevel(env, "REVIEW_THINKING_LEVEL"),
+    maxReviewCostUsd: positiveNumber(env, "MAX_REVIEW_COST_USD", 1, false),
   };
 }
 
