@@ -56,6 +56,30 @@ export type AgentReview = {
   finishedAt: string | null;
 };
 
+export type FindingOutcome = "fixed" | "declined" | "unanswered";
+
+/** A run's agent reviews in numbers, for the metrics page. */
+export type ReviewTally = {
+  /** Reviews that finished with a verdict. */
+  done: number;
+  /** What every review cost, finished or not. */
+  costUsd: number;
+  /** Findings of the finished reviews. */
+  findings: { severity: ReviewFinding["severity"]; outcome: FindingOutcome }[];
+};
+
+export function tallyReviews(reviews: readonly AgentReview[]): ReviewTally {
+  const done = reviews.filter((review) => review.status === "done");
+
+  return {
+    done: done.length,
+    costUsd: reviews.reduce((sum, review) => sum + review.costUsd, 0),
+    findings: done.flatMap((review) =>
+      review.findings.map(({ severity, resolution }) => ({ severity, outcome: resolution?.outcome ?? "unanswered" })),
+    ),
+  };
+}
+
 /** A file attached to a message: stored at `path`, `<folder>/<name>` under the issue's attachments, or skipped. */
 export type AttachedFile = { name: string; source: string } & ({ path: string } | { skipped: string });
 export type StoredFile = Extract<AttachedFile, { path: string }>;
@@ -94,6 +118,7 @@ export type RunStatus = {
   /** Null when unknown, for runs published before PR states were stored. */
   prState: PrState | null;
   lastError: string | null;
+  agentReviews: ReviewTally;
   startedAt: string | null;
   updatedAt: string | null;
 };
