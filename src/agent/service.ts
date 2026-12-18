@@ -15,7 +15,7 @@ import {
   type TaskId,
 } from "@earendil-works/pi-durable";
 import { agentPrIssue, issueKey, parseReviewFlag, type IssueService } from "../contracts.ts";
-import type { IssuePhase, PrState, RunStatus } from "../runStatus.ts";
+import { tallyReviews, type IssuePhase, type PrState, type RunStatus } from "../runStatus.ts";
 import {
   AgentReviews,
   asConversationId,
@@ -453,6 +453,7 @@ export function createIssueService(opts: {
       const states: RunStatus[] = [];
       for await (const { id, state } of runs()) {
         const agent = await harness.snapshot(AgentDoc, id, context);
+        const reviews = await harness.snapshot(AgentReviews, id, context);
         const prState = storedPrState(state);
 
         states.push({
@@ -469,6 +470,7 @@ export function createIssueService(opts: {
           prUrl: state.prUrl,
           prState,
           lastError: state.lastError,
+          agentReviews: tallyReviews(reviews?.items ?? []),
           startedAt: state.startedAt ?? null,
           updatedAt: state.updatedAt ?? null,
         });
@@ -491,7 +493,9 @@ export function createIssueService(opts: {
     subscribeStatus: (listener) =>
       observeChanges(
         harness,
-        (change) => change.type === "document" && change.record.kind === IssueState.definition.kind,
+        (change) =>
+          change.type === "document" &&
+          (change.record.kind === IssueState.definition.kind || change.record.kind === AgentReviews.definition.kind),
         listener,
       ),
 

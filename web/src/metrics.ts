@@ -1,7 +1,7 @@
-import { Activity } from "@lucide/vue";
+import { Activity, CircleCheck, CircleDashed, CircleSlash } from "@lucide/vue";
 import { scaleOrdinal } from "@tanstack/charts/scales/ordinal";
 import type { Component } from "vue";
-import type { IssuePhase, RunStatus } from "../../src/runStatus.ts";
+import type { FindingOutcome, IssuePhase, ReviewFinding, RunStatus } from "../../src/runStatus.ts";
 import { formatDuration } from "./format.ts";
 import { isIdle, stepLook } from "./phase.ts";
 
@@ -30,6 +30,9 @@ const OUTCOME_LABELS: Record<Outcome, string> = {
   aborted: "Aborted",
 };
 
+export const SEVERITIES = ["major", "minor"] as const satisfies readonly ReviewFinding["severity"][];
+export const FINDING_OUTCOMES = ["fixed", "declined", "unanswered"] as const satisfies readonly FindingOutcome[];
+
 export type RunCost = Pick<RunStatus, "repo" | "issue" | "title" | "costUsd"> & { outcome: Outcome };
 
 export type Metrics = {
@@ -54,6 +57,21 @@ export type Metrics = {
   starts: { weekday: number; hour: number; count: number }[];
   failures: { reason: string; count: number }[];
   models: { model: string; runs: number; merged: number; medianCostUsd: number | null }[];
+  reviews: {
+    /** Finished agent reviews. */
+    count: number;
+    /** Share of reviewed runs whose reviews found nothing. */
+    cleanRate: number | null;
+    /** Fixed share of the findings the agent answered. */
+    fixRate: number | null;
+    answered: { fixed: number; total: number };
+    findings: { severity: ReviewFinding["severity"]; outcome: FindingOutcome; count: number }[];
+    costUsd: number;
+    /** Review spend as a share of all spend. */
+    costShare: number | null;
+    /** Settled PRs with and without a finished review, and how many of them merged. */
+    settled: Record<"reviewed" | "unreviewed", { merged: number; total: number }>;
+  };
 };
 
 const MAX_FAILURE_REASONS = 5;
@@ -71,7 +89,7 @@ export function quantile(values: readonly number[], q: number): number | null {
 }
 
 const median = (values: readonly number[]) => quantile(values, 0.5);
-const share = (part: number, whole: number) => (whole ? part / whole : null);
+export const share = (part: number, whole: number) => (whole ? part / whole : null);
 
 export const outcomeOf = (phase: IssuePhase): Outcome => (isIdle(phase) ? (phase as Outcome) : "working");
 
@@ -116,6 +134,21 @@ export function computeMetrics(all: readonly RunStatus[], range: MetricsRange, n
 
   const outcomes = groupBy(runs, (run) => outcomeOf(run.phase));
 
+  const findings = runs.flatMap((run) => run.agentReviews.findings);
+  const answered = findings.filter((finding) => finding.outcome !== "unanswered");
+  const reviewCount = runs.reduce((sum, run) => sum + run.agentReviews.done, 0);
+  const reviewCostUsd = runs.reduce((sum, run) => sum + run.agentReviews.costUsd, 0);
+  const totalCostUsd = runs.reduce((sum, run) => sum + run.costUsd, 0);
+
+  const wasReviewed = (run: RunStatus) => run.agentReviews.done > 0;
+  const reviewedRuns = runs.filter(wasReviewed);
+  const settled = [...merged, ...closed];
+  const mergeTally = (group: RunStatus[]) => ({
+    merged: group.filter((run) => run.prState === "merged").length,
+    total: group.length,
+  });
+  const fixedCount = answered.filter((finding) => finding.outcome === "fixed").length;
+
   const failures = groupBy(
     runs.filter((run) => run.phase === "failed"),
     (run) => reasonOf(run.lastError),
@@ -127,7 +160,7 @@ export function computeMetrics(all: readonly RunStatus[], range: MetricsRange, n
     prs: { opened: withPr.length, merged: merged.length, closed: closed.length },
     mergeRate: share(merged.length, merged.length + closed.length),
     cost: {
-      total: runs.reduce((sum, run) => sum + run.costUsd, 0),
+      total: totalCostUsd,
       medianPerMergedPr: median(mergedCosts),
       p90PerMergedPr: quantile(mergedCosts, 0.9),
     },
@@ -160,6 +193,28 @@ export function computeMetrics(all: readonly RunStatus[], range: MetricsRange, n
         medianCostUsd: median(items.map((run) => run.costUsd)),
       }))
       .sort((a, b) => b.runs - a.runs),
+    reviews: {
+      count: reviewCount,
+      cleanRate: share(
+        reviewedRuns.filter((run) => run.agentReviews.findings.length === 0).length,
+        reviewedRuns.length,
+      ),
+      fixRate: share(fixedCount, answered.length),
+      answered: { fixed: fixedCount, total: answered.length },
+      findings: SEVERITIES.flatMap((severity) =>
+        FINDING_OUTCOMES.map((outcome) => ({
+          severity,
+          outcome,
+          count: findings.filter((finding) => finding.severity === severity && finding.outcome === outcome).length,
+        })),
+      ),
+      costUsd: reviewCostUsd,
+      costShare: share(reviewCostUsd, totalCostUsd),
+      settled: {
+        reviewed: mergeTally(settled.filter(wasReviewed)),
+        unreviewed: mergeTally(settled.filter((run) => !wasReviewed(run))),
+      },
+    },
   };
 }
 
@@ -172,6 +227,20 @@ const CHART_HUE: Partial<Record<Outcome, string>> = { aborted: "text-idle" };
 export function outcomeLook(outcome: Outcome): { icon: Component; hue: string; label: string; paint: string } {
   const look = outcome === "working" ? { icon: Activity, hue: "text-run" } : stepLook[outcome];
   return { ...look, label: OUTCOME_LABELS[outcome], paint: paintOf(CHART_HUE[outcome] ?? look.hue) };
+}
+
+const FINDING_LOOK: Record<FindingOutcome, { icon: Component; hue: string; label: string }> = {
+  fixed: { icon: CircleCheck, hue: "text-ok", label: "Fixed" },
+  declined: { icon: CircleSlash, hue: "text-halt", label: "Declined" },
+  unanswered: { icon: CircleDashed, hue: "text-muted", label: "Not answered" },
+};
+
+// Unanswered findings should recede behind the declined ones in charts.
+const FINDING_CHART_HUE: Partial<Record<FindingOutcome, string>> = { unanswered: "text-idle" };
+
+export function findingLook(outcome: FindingOutcome) {
+  const look = FINDING_LOOK[outcome];
+  return { ...look, paint: paintOf(FINDING_CHART_HUE[outcome] ?? look.hue) };
 }
 
 export const outcomeColor = scaleOrdinal<Outcome, string>()

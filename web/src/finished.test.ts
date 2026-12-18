@@ -17,6 +17,7 @@ function run(repo: string, issue: number, fields: Partial<RunStatus> = {}): RunS
     prUrl: null,
     prState: null,
     lastError: null,
+    agentReviews: { done: 0, costUsd: 0, findings: [] },
     startedAt: "2026-11-10T12:00:00",
     updatedAt: "2026-11-10T13:00:00",
     ...fields,

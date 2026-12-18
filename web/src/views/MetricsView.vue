@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { CircleCheck, CircleDollarSign, Coins, FlaskConical, GitMerge, Timer } from "@lucide/vue";
+import { CircleCheck, CircleDollarSign, Coins, FlaskConical, GitMerge, ScanSearch, Timer } from "@lucide/vue";
 import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/vue/segmented-control";
 import { computed, ref, type Component } from "vue";
 import { RouterLink } from "vue-router";
 import CostChart from "../components/CostChart.vue";
 import ErrorBanner from "../components/ErrorBanner.vue";
+import FindingsChart from "../components/FindingsChart.vue";
 import MetricPanel from "../components/MetricPanel.vue";
 import OutcomeChart from "../components/OutcomeChart.vue";
 import RunTimeChart from "../components/RunTimeChart.vue";
@@ -18,6 +19,7 @@ import {
   outcomeLook,
   RANGE_LABELS,
   RANGES,
+  share,
   summarize,
   type MetricsRange,
 } from "../metrics.ts";
@@ -30,8 +32,37 @@ const metrics = computed(() => computeMetrics(runs.value, range.value, now.value
 const summary = computed(() => summarize(metrics.value, now.value));
 const mostExpensive = computed(() => metrics.value.costs.slice(0, 5));
 
+const reviewFacts = computed(() => {
+  const { reviews } = metrics.value;
+  const { reviewed, unreviewed } = reviews.settled;
+  const prs = (count: number) => `${count} pull ${count === 1 ? "request" : "requests"}`;
+
+  return [
+    {
+      label: "Merged with a review",
+      value: formatShare(share(reviewed.merged, reviewed.total)),
+      note: `${reviewed.merged} of ${prs(reviewed.total)}`,
+    },
+    {
+      label: "Merged without one",
+      value: formatShare(share(unreviewed.merged, unreviewed.total)),
+      note: `${unreviewed.merged} of ${prs(unreviewed.total)}`,
+    },
+    {
+      label: "Found nothing",
+      value: formatShare(reviews.cleanRate),
+      note: "Of reviewed runs",
+    },
+    {
+      label: "Spent on reviews",
+      value: formatCost(reviews.costUsd),
+      note: `${formatShare(reviews.costShare)} of all spend`,
+    },
+  ];
+});
+
 const facts = computed(() => {
-  const { prs, mergeRate, cost, firstPassRate, fixAttemptsPerPr, medianRunMs, runs: count } = metrics.value;
+  const { prs, mergeRate, cost, firstPassRate, fixAttemptsPerPr, medianRunMs, reviews, runs: count } = metrics.value;
   const { p90PerMergedPr } = cost;
 
   const list: { icon: Component; hue: string; label: string; value: string; note: string }[] = [
@@ -70,6 +101,13 @@ const facts = computed(() => {
       value: medianRunMs === null ? "-" : formatDuration(medianRunMs),
       note: "Median, start to finish",
     },
+    {
+      icon: ScanSearch,
+      hue: "text-muted",
+      label: "Review findings fixed",
+      value: formatShare(reviews.fixRate),
+      note: `${reviews.answered.fixed} of ${reviews.answered.total} answered findings`,
+    },
   ];
 
   return list;
@@ -101,14 +139,8 @@ const facts = computed(() => {
     </p>
 
     <template v-if="metrics.runs">
-      <dl
-        class="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3 lg:grid-cols-5"
-      >
-        <div
-          v-for="fact in facts"
-          :key="fact.label"
-          class="flex flex-col gap-1 bg-surface px-5 py-4 max-sm:last:col-span-2"
-        >
+      <dl class="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
+        <div v-for="fact in facts" :key="fact.label" class="flex flex-col gap-1 bg-surface px-5 py-4">
           <dt class="flex items-center gap-1.5 text-sm text-muted">
             <component :is="fact.icon" class="size-3.5 flex-none" :class="fact.hue" aria-hidden="true" />
             {{ fact.label }}
@@ -195,6 +227,30 @@ const facts = computed(() => {
           <p v-else class="flex items-center gap-2 text-sm text-muted">
             <CircleCheck class="size-4 text-ok" aria-hidden="true" />No failed runs in this range.
           </p>
+        </MetricPanel>
+
+        <MetricPanel
+          title="Agent reviews"
+          question="What the reviewing agent found, what the implementing agent did about it, and whether it paid off."
+          class="lg:col-span-2"
+        >
+          <template v-if="metrics.reviews.count">
+            <FindingsChart
+              v-if="metrics.reviews.findings.some((entry) => entry.count > 0)"
+              :findings="metrics.reviews.findings"
+            />
+            <p v-else class="flex items-center gap-2 text-sm text-muted">
+              <CircleCheck class="size-4 text-ok" aria-hidden="true" />No findings in this range.
+            </p>
+            <dl class="mt-5 grid grid-cols-2 gap-x-6 gap-y-4 border-t border-line pt-5 sm:grid-cols-4">
+              <div v-for="fact in reviewFacts" :key="fact.label" class="min-w-0">
+                <dt class="text-sm text-muted">{{ fact.label }}</dt>
+                <dd class="text-xl font-semibold tabular-nums">{{ fact.value }}</dd>
+                <dd class="text-sm text-muted">{{ fact.note }}</dd>
+              </div>
+            </dl>
+          </template>
+          <p v-else class="text-sm text-muted">No agent reviews in this range.</p>
         </MetricPanel>
 
         <MetricPanel title="By model" question="How each model did on the runs it worked on." class="lg:col-span-2">

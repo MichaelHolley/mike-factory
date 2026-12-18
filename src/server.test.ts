@@ -175,6 +175,7 @@ describe("webhook server", () => {
       prUrl: null,
       prState: null,
       lastError: null,
+      agentReviews: { done: 0, costUsd: 0, findings: [] },
       startedAt: null,
       updatedAt: null,
     });

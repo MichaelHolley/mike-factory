@@ -333,6 +333,7 @@ describe("issue pipeline", () => {
       prUrl: world.github.prs[0]!.url,
       prState: "open",
       lastError: null,
+      agentReviews: { done: 1, costUsd: 0, findings: [] },
       startedAt: done!.startedAt,
       updatedAt: done!.updatedAt,
     });
@@ -1136,7 +1137,15 @@ describe("issue pipeline", () => {
         `[Agent review](https://factory.example.com/runs/${REPO}/1/review): 2 findings, 1 fixed, 1 declined`,
       );
 
-      expect(await service.status()).toHaveLength(1);
+      const [run] = await service.status();
+      expect(run!.agentReviews).toEqual({
+        done: 1,
+        costUsd: reviews[0]!.costUsd,
+        findings: [
+          { severity: "major", outcome: "fixed" },
+          { severity: "minor", outcome: "declined" },
+        ],
+      });
     });
 
     it.each([

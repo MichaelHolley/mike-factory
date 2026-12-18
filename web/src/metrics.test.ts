@@ -22,6 +22,7 @@ function run(issue: number, fields: Partial<RunStatus> = {}): RunStatus {
     prUrl: null,
     prState: null,
     lastError: null,
+    agentReviews: { done: 0, costUsd: 0, findings: [] },
     startedAt: ago(DAY),
     updatedAt: ago(DAY - 30 * MINUTE),
     ...fields,
@@ -106,6 +107,43 @@ describe("computeMetrics", () => {
     expect(metrics.models).toEqual([
       { model: "sol", runs: 3, merged: 1, medianCostUsd: 1 },
       { model: "Unknown", runs: 1, merged: 0, medianCostUsd: 1 },
+    ]);
+  });
+
+  it("tallies review findings and compares merges with and without a review", () => {
+    const reviewed = (done: number, costUsd: number, findings: RunStatus["agentReviews"]["findings"] = []) => ({
+      agentReviews: { done, costUsd, findings },
+    });
+    const runs = [
+      pr(
+        1,
+        "merged",
+        reviewed(2, 0.5, [
+          { severity: "major", outcome: "fixed" },
+          { severity: "minor", outcome: "declined" },
+          { severity: "minor", outcome: "unanswered" },
+        ]),
+      ),
+      pr(2, "merged", reviewed(1, 0.25)),
+      pr(3, "closed", reviewed(1, 0.25, [{ severity: "major", outcome: "fixed" }])),
+      pr(4, "merged"),
+      run(5, reviewed(0, 0.5)),
+    ];
+
+    const { reviews } = computeMetrics(runs, "all", NOW);
+    expect(reviews).toMatchObject({
+      count: 4,
+      cleanRate: 1 / 3,
+      fixRate: 2 / 3,
+      answered: { fixed: 2, total: 3 },
+      costUsd: 1.5,
+      costShare: 1.5 / 5,
+      settled: { reviewed: { merged: 2, total: 3 }, unreviewed: { merged: 1, total: 1 } },
+    });
+    expect(reviews.findings.filter((entry) => entry.count > 0)).toEqual([
+      { severity: "major", outcome: "fixed", count: 2 },
+      { severity: "minor", outcome: "declined", count: 1 },
+      { severity: "minor", outcome: "unanswered", count: 1 },
     ]);
   });
 });

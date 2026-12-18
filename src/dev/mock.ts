@@ -1,7 +1,14 @@
 import { deflateSync } from "node:zlib";
 import { serve } from "@hono/node-server";
 import { branchName, branchSlug, type IssueService } from "../contracts.ts";
-import type { AgentReview, PrState, RunStatus, TranscriptItem } from "../runStatus.ts";
+import {
+  tallyReviews,
+  type AgentReview,
+  type FindingOutcome,
+  type PrState,
+  type RunStatus,
+  type TranscriptItem,
+} from "../runStatus.ts";
 import { createServer } from "../server.ts";
 import { noteFolder, uploadedFiles } from "../agent/tasks/attachments.ts";
 
@@ -28,6 +35,7 @@ function run(
     prUrl: null,
     prState: null,
     lastError: null,
+    agentReviews: { done: 0, costUsd: 0, findings: [] },
     startedAt: ago(30),
     updatedAt: ago(1),
     ...extra,
@@ -303,6 +311,20 @@ const FAILURES = [
   "run budget exceeded: $5.00",
 ];
 
+const OUTCOME_CYCLE: FindingOutcome[] = ["fixed", "fixed", "declined", "fixed", "unanswered"];
+
+/** A review tally for the `i`th historic run, or none for every fourth one. */
+function historicReviews(i: number): RunStatus["agentReviews"] {
+  if (i % 4 === 2) return { done: 0, costUsd: 0, findings: [] };
+
+  const findings = Array.from({ length: (i * 7) % 5 }, (_, n) => ({
+    severity: (i + n) % 3 === 0 ? ("major" as const) : ("minor" as const),
+    outcome: OUTCOME_CYCLE[(i + n) % OUTCOME_CYCLE.length]!,
+  }));
+
+  return { done: 1 + Number(i % 9 === 1), costUsd: 0.1 + (i % 6) / 20, findings };
+}
+
 /** Enough older finished runs across repos and weeks to scroll through. */
 function history(): RunStatus[] {
   const repos = ["mike-factory", "web-shop", "docs-site"];
@@ -324,6 +346,7 @@ function history(): RunStatus[] {
       lastError: phase === "failed" ? FAILURES[i % FAILURES.length]! : null,
       prUrl: published ? `https://github.com/example/pull/${200 + i}` : null,
       prState: published ? prState : null,
+      agentReviews: historicReviews(i),
       startedAt: ago(finished + 20 + (i % 5) * 15 + ((i * 53) % 90)),
       updatedAt: ago(finished),
     });
@@ -386,6 +409,12 @@ function createMockService(): IssueService {
   ];
 
   const key = (repo: string, issue: number) => `${repo}/${issue}`;
+
+  for (const sample of runs) {
+    const reviews = SAMPLE_REVIEWS[key(sample.repo, sample.issue)];
+    if (reviews) sample.agentReviews = tallyReviews(reviews);
+  }
+
   const conversations = new Map(runs.map((r) => [key(r.repo, r.issue), sampleConversation()]));
   const statusListeners = new Set<() => void>();
   const transcriptListeners = new Map<string, Set<() => void>>();
