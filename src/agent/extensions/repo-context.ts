@@ -20,7 +20,9 @@ export function createRepoContext(owner: string) {
             `To catch up with the default branch, merge \`origin/${settings.defaultBranch}\`, fetched when this round started; the local \`${settings.defaultBranch}\` branch is stale. Don't rebase: published commits can't be rewritten.`,
           `Install: ${settings.setup ?? "none"}`,
           `Checks: ${settings.checks.join(" && ") || "none"}`,
-          !isReviewer && "The pipeline runs the checks itself after you finish and sends you any failure output.",
+          !isReviewer &&
+            settings.checks.length > 0 &&
+            "Run the checks before you finish, or the ones that cover your change when the full set is slow. The pipeline runs them again on your committed work and sends you any failure output.",
         ]
           .filter(Boolean)
           .join("\n");
