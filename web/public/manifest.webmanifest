@@ -1,0 +1,26 @@
+{
+  "id": "/",
+  "name": "mike-factory",
+  "short_name": "mike-factory",
+  "description": "Follow your coding agent's runs and pull requests.",
+  "lang": "en",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f3f3f5",
+  "theme_color": "#f3f3f5",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

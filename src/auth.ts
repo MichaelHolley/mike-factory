@@ -36,7 +36,7 @@ export function safeNext(next: string | undefined): string {
   return path;
 }
 
-/** Requires a GitHub sign-in by an allowlisted user for every route except the webhook and the sign-in flow. */
+/** Protects subsequent routes with GitHub sign-in, except the webhook and the sign-in flow. */
 export function useGitHubAuth(app: Hono, config: AuthConfig, log: (msg: string, data?: object) => void) {
   const callbackUrl = `${config.publicUrl}/auth/callback`;
   const secure = config.publicUrl.startsWith("https:");
