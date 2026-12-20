@@ -15,6 +15,7 @@ import {
   type TaskId,
 } from "@earendil-works/pi-durable";
 import { agentPrIssue, issueKey, parseReviewFlag, type IssueService } from "../contracts.ts";
+import { messageOf } from "../errors.ts";
 import { tallyReviews, type IssuePhase, type PrState, type RunStatus } from "../runStatus.ts";
 import {
   AgentReviews,
@@ -29,7 +30,9 @@ import {
 import type { AgentDeps } from "./harness.ts";
 import { createMutex } from "./mutex.ts";
 import { noteFolder, uploadedFiles } from "./tasks/attachments.ts";
-import { upsertStatus, WORKING_STATUS, type IssuePipeline, type PipelineInput } from "./tasks/issuePipeline.ts";
+import type { IssuePipeline } from "./tasks/issuePipeline.ts";
+import { upsertStatus, WORKING_STATUS } from "./tasks/status.ts";
+import type { PipelineInput } from "./tasks/types.ts";
 import { humanMessage, toTranscript } from "./transcript.ts";
 
 const INSTRUCTIONS = [
@@ -72,8 +75,6 @@ const isSettled = (state: IssueStateValue) => storedPrState(state) === "merged" 
 /** Runs published before `prNumber` was stored only have the PR's URL. */
 const prNumberOf = (state: IssueStateValue) =>
   state.prNumber ?? (state.prUrl ? Number(/\/pull\/(\d+)$/.exec(state.prUrl)?.[1]) || null : null);
-
-const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export function createIssueService(opts: {
   harness: Harness;

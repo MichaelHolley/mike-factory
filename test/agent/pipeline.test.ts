@@ -14,7 +14,7 @@ import { openAgentHarness } from "../../src/agent/harness.ts";
 import type { IssueService } from "../../src/contracts.ts";
 import type { PrState, TranscriptItem } from "../../src/runStatus.ts";
 import { NO_CHECKS_NOTE, prBodyLimit } from "../../src/agent/extensions/pull-request.ts";
-import { NO_CHANGES_STATUS, STATUS_MARKER, WORKING_STATUS } from "../../src/agent/tasks/issuePipeline.ts";
+import { NO_CHANGES_STATUS, STATUS_MARKER, WORKING_STATUS } from "../../src/agent/tasks/status.ts";
 import {
   autopilot,
   commentFeedback,

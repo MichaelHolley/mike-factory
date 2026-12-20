@@ -9,7 +9,7 @@ Self-hosted agent that turns a `/mike` comment on a GitHub issue into a pull req
 ## Code map
 
 - `src/contracts.ts`: interfaces between the HTTP server, GitHub, git and the agent.
-- `src/agent/tasks/issuePipeline.ts`: the run's phases, prompts and PR publishing.
+- `src/agent/tasks/issuePipeline.ts`: the run's phases. Its helpers sit beside it in `src/agent/tasks/`: `prompts.ts`, `conversation.ts` (notes and waiting on the agent), `reviewSteps.ts` (agent review lifecycle), `publish.ts`, `checks.ts`, `status.ts`.
 - `src/agent/service.ts`: starts, stops and lists runs.
 - `src/agent/extensions/`: agent tools, system prompt sections, and the guards that block commands and enforce budgets.
 - `src/git/worktrees.ts`: the server's trusted mirrors, the agent's bare clones and per-issue worktrees, and publishing.
