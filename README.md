@@ -14,6 +14,8 @@ Files you attach to the issue, its comments, your PR feedback or a status page m
 
 Progress appears in a single status comment on the issue, or on the PR for runs started there. A status page, behind GitHub sign-in for the allowlisted users, lists all runs live, shows each agent's conversation, and lets you steer a running agent or continue a finished one.
 
+Install the status page from your browser's install menu, or Safari's **Share → Add to Home Screen**, on supported devices. The installed app still needs a connection and GitHub sign-in; it doesn't save runs for offline use.
+
 ## How it works
 
 - A GitHub App webhook starts a durable run per issue: prepare, implement, verify, agent review, publish, report.

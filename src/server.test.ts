@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -354,6 +354,7 @@ describe("web UI", () => {
 
   function builtUi() {
     uiDir = mkdtempSync(join(tmpdir(), "ui-"));
+    cpSync(new URL("../web/public", import.meta.url), uiDir, { recursive: true });
     mkdirSync(join(uiDir, "assets"));
     writeFileSync(join(uiDir, "index.html"), "<!doctype html><title>runs</title>");
     writeFileSync(join(uiDir, "assets", "app.js"), "console.log(1)");
@@ -364,8 +365,79 @@ describe("web UI", () => {
     const { app } = setup(builtUi());
     const page = await app.request("/runs/x/1");
     expect(page.status).toBe(200);
+    expect(page.headers.get("Cache-Control")).toBe("no-store");
     expect(await page.text()).toContain("<title>runs</title>");
     expect(await (await app.request("/assets/app.js")).text()).toBe("console.log(1)");
+  });
+
+  it("serves install files without a session while keeping the UI and run data protected", async () => {
+    const { app } = setup(builtUi(), {
+      clientId: "client",
+      publicUrl: "https://factory.example.com",
+      sessionKey: "key",
+      allowedUserIds: [42],
+      signIn: async () => ({ id: 42, login: "mike" }),
+    });
+
+    const response = await app.request("/manifest.webmanifest");
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Type")).toBe("application/manifest+json");
+    const manifest = (await response.json()) as {
+      start_url: string;
+      icons: { src: string; sizes: string }[];
+    };
+
+    expect(manifest).toMatchObject({
+      id: "/",
+      name: "mike-factory",
+      start_url: "/",
+      scope: "/",
+      display: "standalone",
+    });
+
+    expect(manifest.icons).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sizes: "192x192", purpose: "any" }),
+        expect.objectContaining({ sizes: "512x512", purpose: "any maskable" }),
+      ]),
+    );
+
+    for (const icon of [...manifest.icons, { src: "/icons/icon-180.png", sizes: "180x180" }]) {
+      const response = await app.request(icon.src);
+      expect(response.status).toBe(200);
+      expect(response.headers.get("Content-Type")).toBe("image/png");
+      const bytes = Buffer.from(await response.arrayBuffer());
+
+      expect(bytes.subarray(0, 8)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+      expect(`${bytes.readUInt32BE(16)}x${bytes.readUInt32BE(20)}`).toBe(icon.sizes);
+    }
+
+    const worker = await app.request("/sw.js");
+    expect(worker.status).toBe(200);
+    expect(worker.headers.get("Content-Type")).toMatch(/javascript/);
+    expect(worker.headers.get("Cache-Control")).toBe("no-cache");
+    expect(await worker.text()).toContain('self.addEventListener("fetch"');
+
+    const favicon = await app.request("/icons/icon.svg");
+    expect(favicon.status).toBe(200);
+    expect(favicon.headers.get("Content-Type")).toContain("image/svg+xml");
+
+    for (const path of ["/", "/runs/x/1", "/assets/app.js", "/status", "/auth/me", "/icons/private.png"]) {
+      expect((await app.request(path)).status).toBe(401);
+    }
+
+    const launch = await app.request(manifest.start_url, { headers: { accept: "text/html" } });
+    expect(launch.headers.get("Location")).toBe("/auth/login?next=%2F");
+  });
+
+  it("returns 404 rather than the app shell for a missing installation file", async () => {
+    const dir = builtUi();
+    const { app } = setup(dir);
+    rmSync(join(dir, "sw.js"));
+
+    const response = await app.request("/sw.js");
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("not found");
   });
 
   it("keeps the webhook and /status routes ahead of the UI", async () => {

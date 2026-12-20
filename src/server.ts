@@ -16,7 +16,7 @@ export interface ServerDeps {
   /** Serves `/webhooks/github`; without it the server has no GitHub integration. */
   webhook?: { config: WebhookConfig; secret: string };
   log: (msg: string, data?: object) => void;
-  /** When set, every request except the webhook needs a GitHub sign-in by an allowlisted user. */
+  /** Protects the UI and run data; the webhook, sign-in flow and PWA installation files stay public. */
   auth?: AuthConfig;
   uiDir?: string;
   /** Ends open live streams so `server.close()` can finish. */
@@ -33,6 +33,14 @@ const MAX_MESSAGE_BYTES = MAX_ATTACHMENTS * MAX_ATTACHMENT_BYTES + 64 * 1024;
 const MAX_FILE_MIB = MAX_ATTACHMENT_BYTES / 1024 / 1024;
 
 const DEFAULT_UI_DIR = fileURLToPath(new URL("../web/dist", import.meta.url));
+const PWA_FILES = [
+  "/manifest.webmanifest",
+  "/sw.js",
+  "/icons/icon.svg",
+  "/icons/icon-180.png",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+];
 
 export function createServer({
   service,
@@ -43,6 +51,21 @@ export function createServer({
   shutdownSignal,
 }: ServerDeps): Hono {
   const app = new Hono();
+
+  // Browsers may fetch installation metadata without the user's session. Expose only these exact files.
+  if (existsSync(uiDir)) {
+    for (const path of PWA_FILES) {
+      app.get(
+        path,
+        async (c, next) => {
+          c.header("Cache-Control", "no-cache");
+          await next();
+        },
+        serveStatic({ root: uiDir }),
+        (c) => c.notFound(),
+      );
+    }
+  }
 
   if (auth) useGitHubAuth(app, auth, log);
 
@@ -278,7 +301,14 @@ export function createServer({
 
   if (existsSync(uiDir)) {
     app.use("/assets/*", serveStatic({ root: uiDir }));
-    app.get("*", serveStatic({ root: uiDir, path: "index.html" }));
+    app.get(
+      "*",
+      async (c, next) => {
+        c.header("Cache-Control", "no-store");
+        await next();
+      },
+      serveStatic({ root: uiDir, path: "index.html" }),
+    );
   }
 
   app.notFound((c) => c.text("not found", 404));

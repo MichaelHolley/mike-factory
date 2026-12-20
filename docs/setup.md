@@ -56,10 +56,10 @@ Only `SKILL.md` is served to the agent, so pick self-contained skills that run u
 
 ## Deployment
 
-Run the Docker image behind a reverse proxy; the app listens on port 3000. Everything except the webhook, which GitHub calls and the app verifies by signature, requires GitHub sign-in by a user in `ALLOWED_SENDER_IDS`.
+Run the Docker image behind a reverse proxy; the app listens on port 3000. The UI and run data require GitHub sign-in by a user in `ALLOWED_SENDER_IDS`; PWA installation files are public, and GitHub calls the webhook with a verified signature.
 
 - Don't buffer or compress `text/event-stream` responses; the status page streams live updates.
-- Serve it over HTTPS at `PUBLIC_URL`; the session cookie is only sent securely then.
+- Serve it over HTTPS at `PUBLIC_URL`; this secures the session cookie and enables PWA installation (localhost also supports installation for testing a production UI build).
 
 Run it as two services: the server, which holds the secrets, and a runner, where the agent's tools and its git commands run over SSH. Give secrets to the server only. With Traefik on an external `proxy` network:
 
