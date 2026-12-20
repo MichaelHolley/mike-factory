@@ -225,3 +225,49 @@ describe("GitHub attachment downloads", () => {
     }
   });
 });
+
+describe("GitHub request retries", () => {
+  const pulls = "https://api.github.com/repos/owner/demo/pulls";
+  const unavailable = () => Response.json({ message: "Service Unavailable" }, { status: 503 });
+  const calls = (url: string) => imageFetch.mock.calls.filter(([input]) => input.startsWith(url)).length;
+
+  beforeEach(() => {
+    client = createGitHubClient({ appId: "1", privateKey, owner: "owner", retryDelaysMs: [0, 0] });
+  });
+
+  it("retries a read that GitHub was briefly unable to serve", async () => {
+    imageFetch
+      .mockResolvedValueOnce(unavailable())
+      .mockRejectedValueOnce(new TypeError("fetch failed"))
+      .mockResolvedValueOnce(Response.json([{ number: 7, html_url: "https://github.com/owner/demo/pull/7" }]));
+
+    expect(await client.findOpenPr("demo", "mike/1-x")).toEqual({
+      number: 7,
+      url: "https://github.com/owner/demo/pull/7",
+    });
+    expect(calls(pulls)).toBe(3);
+  });
+
+  it("gives up after the last retry", async () => {
+    imageFetch.mockImplementation(async () => unavailable());
+
+    await expect(client.findOpenPr("demo", "mike/1-x")).rejects.toMatchObject({ status: 503 });
+    expect(calls(pulls)).toBe(3);
+  });
+
+  it("does not repeat a write", async () => {
+    imageFetch.mockImplementation(async () => unavailable());
+
+    await expect(client.createPr("demo", { title: "t", body: "b", head: "mike/1-x", base: "main" })).rejects.toThrow(
+      "Service Unavailable",
+    );
+    expect(calls(pulls)).toBe(1);
+  });
+
+  it("does not repeat a read GitHub rejected", async () => {
+    imageFetch.mockImplementation(async () => Response.json({ message: "Not Found" }, { status: 404 }));
+
+    await expect(client.getPr("demo", 7)).rejects.toMatchObject({ status: 404 });
+    expect(calls(pulls)).toBe(1);
+  });
+});
