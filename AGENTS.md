@@ -43,7 +43,7 @@ Self-hosted agent that turns a `/mike` comment on a GitHub issue into a pull req
 
 - Unit tests sit next to the source as `*.test.ts`.
 - Never test the web app's Vue components. Test its plain `.ts` modules only, and only when critical.
-- Pipeline tests live in `test/agent/` and use `support.ts` (`FakeGitHub`, faux model, local git remotes).
+- Pipeline tests live in `test/agent/`, one file per area (core, owner notes, PR feedback, agent review, PR lifecycle). They use `support.ts` (`FakeGitHub`, faux model, local git remotes) and `setup.ts` (per-test temp dir, `launch`, `status`).
 - A guard change needs a case in `test/agent/guards.test.ts`.
 - Test real behavior, not mocks: a test that only checks what a mock returns, or a test for a test fake, adds nothing.
 - Test each behavior once, at the cheapest level that proves it; don't repeat unit-tested cases through the HTTP or pipeline layers.
