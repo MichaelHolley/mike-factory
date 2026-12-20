@@ -281,6 +281,24 @@ const failureComment = (reason: string, output: string | null) =>
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+type HttpError = {
+  status?: unknown;
+  request?: { method?: string; url?: string };
+  response?: { headers?: Record<string, string | undefined> };
+};
+
+/** Which GitHub request failed, for an Octokit error, so a bare "Service Unavailable" in the log names its call. */
+const requestOf = (error: unknown) => {
+  const { status, request, response } = (error ?? {}) as HttpError;
+  if (typeof status !== "number" || !request?.url) return {};
+
+  return {
+    status,
+    request: `${request.method} ${request.url}`,
+    githubRequestId: response?.headers?.["x-github-request-id"],
+  };
+};
+
 /** Builds the `issue.pipeline` task. Every phase can rerun from its top after a crash. */
 export function createIssuePipeline(deps: PipelineDeps) {
   const { github, worktrees } = deps;
@@ -774,6 +792,7 @@ export function createIssuePipeline(deps: PipelineDeps) {
           repo: task.input.repo,
           issue: task.input.issue,
           error: messageOf(error),
+          ...requestOf(error),
         });
 
         const answering = phase === "revise" || phase === "verify" || phase === "fix";

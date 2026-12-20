@@ -1,4 +1,7 @@
+import { setTimeout as sleep } from "node:timers/promises";
+
 import { App } from "@octokit/app";
+import { Octokit } from "@octokit/core";
 import {
   type GitHubClient,
   type GitIdentity,
@@ -14,6 +17,9 @@ import { downloadAttachment } from "./attachments.ts";
 const TOKEN_REFRESH_MARGIN_MS = 5 * 60_000;
 const PER_PAGE = 100;
 
+/** The wait before each retry of a request GitHub answered with a 5xx, or that never reached it. */
+const RETRY_DELAYS_MS = [1_000, 3_000, 10_000];
+
 const labelName = (label: string | { name?: string }) => (typeof label === "string" ? label : (label.name ?? ""));
 const markerComment = (marker: string) => `<!-- ${marker} -->`;
 
@@ -22,8 +28,49 @@ function prStateOf(pr: { state: string; merged: boolean }): PrState {
   return pr.state === "open" ? "open" : "closed";
 }
 
-export function createGitHubClient(opts: { appId: string; privateKey: string; owner: string }): GitHubClient {
-  const app = new App({ appId: opts.appId, privateKey: opts.privateKey });
+/** Repeating these changes nothing on GitHub: reads, and minting another installation token. */
+const isRetrySafe = (method: string, url: string) =>
+  method === "GET" || method === "HEAD" || url.endsWith("/access_tokens");
+
+/** Octokit reports a request that never got a response as status 500 too. */
+const isTransient = (error: unknown) => {
+  const status = (error as { status?: unknown } | null)?.status;
+
+  return typeof status === "number" && status >= 500;
+};
+
+/** Retries requests that are safe to repeat when GitHub is briefly unavailable, instead of failing the run. */
+const withRetries = (delaysMs: readonly number[]) =>
+  Octokit.plugin((octokit) => {
+    octokit.hook.wrap("request", async (request, options) => {
+      const signal = options.request?.signal;
+
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await request(options);
+        } catch (error) {
+          const retry = attempt < delaysMs.length && isRetrySafe(options.method, options.url) && isTransient(error);
+          if (!retry || signal?.aborted) throw error;
+
+          await sleep(delaysMs[attempt], undefined, { signal });
+        }
+      }
+    });
+
+    return {};
+  });
+
+export function createGitHubClient(opts: {
+  appId: string;
+  privateKey: string;
+  owner: string;
+  retryDelaysMs?: readonly number[];
+}): GitHubClient {
+  const app = new App({
+    appId: opts.appId,
+    privateKey: opts.privateKey,
+    Octokit: withRetries(opts.retryDelaysMs ?? RETRY_DELAYS_MS),
+  });
   const { owner } = opts;
 
   const installationIds = new Map<string, Promise<number>>();
