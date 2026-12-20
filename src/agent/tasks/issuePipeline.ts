@@ -6,6 +6,7 @@ import { messageOf, requestOf } from "../../errors.ts";
 import { tail } from "../../text.ts";
 import { titleBranchNamer } from "../branchNamer.ts";
 import { IssueNotes, IssueState, PROMPT_ENTRY, type IssueStateValue, type RunSettings } from "../docs.ts";
+import { lastAssistantText } from "../extensions/guards.ts";
 import { reviewUrl } from "../runUrl.ts";
 import { createSlots } from "../slots.ts";
 import { findingsPrompt, reviewLine } from "./agentReview.ts";
@@ -298,8 +299,11 @@ export function createIssuePipeline(deps: PipelineDeps) {
 
         if (restoreTo) await worktrees.restore(repo, issue, head, restoreTo);
 
-        if ((await worktrees.commitsAhead(repo, issue, head, settings.defaultBranch)) === 0)
-          throw new PipelineFailure("no changes: the agent produced no commits");
+        if ((await worktrees.commitsAhead(repo, issue, head, settings.defaultBranch)) === 0) {
+          const explanation = lastAssistantText((await rt.context(rt.conversationId, context)).messages);
+
+          throw new PipelineFailure("no changes: the agent produced no commits", explanation);
+        }
 
         await worktrees.push(repo, head, settings.defaultBranch);
 
