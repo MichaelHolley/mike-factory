@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowUp, Command, CornerDownLeft, LoaderCircle, Paperclip, X } from "@lucide/vue";
+import { ArrowUp, CornerDownLeft, LoaderCircle, Paperclip, X } from "@lucide/vue";
 import { Button } from "@ui-sdk/vue/button";
 import { Field, FieldDescription, FieldLabel } from "@ui-sdk/vue/field";
 import {
@@ -151,7 +151,7 @@ async function send() {
           <Textarea
             v-model:value="text"
             auto-resize
-            submit-shortcut="mod+enter"
+            submit-shortcut="enter"
             class="max-h-64 min-h-24 resize-none rounded-none border-0 bg-transparent px-4 pt-4 pb-2 text-base leading-relaxed shadow-none focus-visible:outline-none disabled:opacity-60"
             rows="2"
             :maxlength="MAX_CHARS"
@@ -172,9 +172,9 @@ async function send() {
             </div>
 
             <FieldDescription class="sr-only items-center gap-1 text-xs text-muted sm:not-sr-only sm:ml-auto sm:flex">
-              <span class="sr-only">Send with Command or Control plus Enter</span>
-              <Command class="size-3" aria-hidden="true" /><span aria-hidden="true">/ Ctrl +</span
-              ><CornerDownLeft class="size-3" aria-hidden="true" />
+              <span class="sr-only">Enter to send. Shift+Enter for a new line.</span>
+              <CornerDownLeft class="size-3" aria-hidden="true" />
+              <span aria-hidden="true">to send · Shift+Enter for a new line</span>
             </FieldDescription>
 
             <!-- A FileInputTrigger would become the field's control in place of the textarea. -->
