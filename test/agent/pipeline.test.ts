@@ -558,16 +558,27 @@ describe("issue pipeline", () => {
     expect(world.github.prs).toHaveLength(0);
   });
 
-  it("fails with 'no changes' when the agent changes nothing", async () => {
+  it.each([
+    { name: "an explanation", reply: "This issue is ambiguous: which file should change?" },
+    { name: "a long explanation", reply: `Earlier context. ${"x".repeat(4_000)}This issue is already fixed.` },
+    { name: "no explanation", reply: "" },
+  ])("reports no commits with $name", async ({ reply }) => {
     const world = createWorld({ dir });
-    autopilot(world.faux, () => fauxAssistantMessage("Nothing to do."));
+    autopilot(world.faux, () => fauxAssistantMessage(reply));
     const { harness, service } = await launch(world);
 
     await service.start(startAction(1, "comment-1"));
     expect((await pipelineResult(harness, 1)).status).toBe("failed");
 
-    expect(world.github.commentsOn(REPO, 1)[0]!.body).toContain("no changes");
-    expect(status(world)).toContain("could not finish");
+    const comment = status(world)!;
+    const output = reply.length > 4_000 ? `...${reply.slice(-4_000)}` : reply;
+
+    expect(comment).toContain("no changes: the agent produced no commits");
+    expect(comment).toContain("could not finish");
+    expect(comment).toContain("Comment `/mike` to continue.");
+    expect(comment).toContain(output ? `\n\n\`\`\`\n${output}\n\`\`\`\n\n` : "\n\nComment `/mike`");
+    expect(comment).not.toContain("Earlier context.");
+    expect(world.github.prs).toHaveLength(0);
   });
 
   it("aborts on stop, keeps the worktree and says so in the status comment", async () => {
