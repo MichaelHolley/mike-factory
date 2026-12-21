@@ -1,5 +1,6 @@
-import { h, onBeforeUnmount, render, watch } from "vue";
+import { onBeforeUnmount, watch } from "vue";
 import type { IssuePhase } from "../../../src/runStatus.ts";
+import factoryIcon from "../../public/icons/icon.svg?raw";
 import { stepLook } from "../phase.ts";
 
 /** Mirror the viewed run's phase without changing installed-app or home-screen icons. */
@@ -28,17 +29,15 @@ export function useRunFavicon(phase: () => IssuePhase | undefined) {
     // Resolve the app's theme color before serializing a self-contained SVG.
     const color = getComputedStyle(container).color;
 
-    render(
-      h("svg", { xmlns: "http://www.w3.org/2000/svg", viewBox: "0 0 32 32" }, [
-        h("rect", { width: 32, height: 32, rx: 6, fill: color }),
-        h(look.icon, { x: 4, y: 4, width: 24, height: 24, color: "#fff" }),
-      ]),
-      container,
+    container.remove();
+
+    // Badge the original mark in its empty top-right corner, keeping the factory recognizable.
+    const svg = factoryIcon.replace(
+      /<\/svg>\s*$/,
+      `<circle cx="416" cy="96" r="80" fill="${color}" stroke="#fff" stroke-width="24" /></svg>`,
     );
 
-    link.href = `data:image/svg+xml,${encodeURIComponent(container.innerHTML)}`;
-    render(null, container);
-    container.remove();
+    link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
   };
 
   watch(phase, update, { immediate: true });
