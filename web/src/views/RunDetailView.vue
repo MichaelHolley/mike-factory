@@ -9,6 +9,7 @@ import PhaseTrack from "../components/PhaseTrack.vue";
 import RunFacts from "../components/RunFacts.vue";
 import RunTabs from "../components/RunTabs.vue";
 import { useNow } from "../composables/useNow.ts";
+import { useRunFavicon } from "../composables/useRunFavicon.ts";
 import { useRuns } from "../composables/useRuns.ts";
 
 const route = useRoute();
@@ -18,6 +19,8 @@ const now = useNow();
 const run = computed(() =>
   runs.value.find((r) => r.repo === route.params.repo && String(r.issue) === route.params.issue),
 );
+
+useRunFavicon(() => run.value?.phase);
 </script>
 
 <template>
