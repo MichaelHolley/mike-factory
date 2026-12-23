@@ -17,7 +17,14 @@ import { failureComment, fixPrompt, implementPrompt } from "./prompts.ts";
 import { createPublishing } from "./publish.ts";
 import { createReviewSteps } from "./reviewSteps.ts";
 import { hasPendingNotes, pendingNotes, reviewsOf, settingsOf, shownCostUsd, spentCostUsd } from "./runState.ts";
-import { NO_CHANGES_STATUS, statusTarget, upsertStatus, WORKING_STATUS } from "./status.ts";
+import {
+  ANSWERED_STATUS,
+  NO_CHANGES_STATUS,
+  PUSHED_STATUS,
+  statusTarget,
+  upsertStatus,
+  WORKING_STATUS,
+} from "./status.ts";
 import {
   type Handler,
   type PhaseName,
@@ -49,7 +56,7 @@ export function createIssuePipeline(deps: PipelineDeps) {
   };
 
   const { place, converse } = createConversation(deps, log);
-  const { prContent, postReplies } = createPublishing(deps, log, crashOnce);
+  const { prContent, postReplies, answersOf } = createPublishing(deps, log, crashOnce);
   const reviews = createReviewSteps(deps, log, crashOnce);
 
   /** Read from the trusted mirror's default branch, never the agent's branch, so an agent PR can't change its own run. */
@@ -362,14 +369,18 @@ export function createIssuePipeline(deps: PipelineDeps) {
         const unchanged =
           state?.startHead != null && (await worktrees.headSha(repo, issue, state.branch)) === state.startHead;
 
+        const answers = await answersOf(rt, context, task.input, state, unchanged);
+        const noChanges = answers.text && !answers.inline ? ANSWERED_STATUS : NO_CHANGES_STATUS;
+
         let headline = `Pull request: ${prUrl}`;
-        if (state?.statusOn) headline = unchanged ? NO_CHANGES_STATUS : "Done. Pushed the changes.";
+        if (state?.statusOn) headline = unchanged ? noChanges : PUSHED_STATUS;
 
         await upsertStatus(
           deps,
           { repo, issue, statusOn: state?.statusOn },
           [
             headline,
+            answers.text,
             review && reviewLine(review, reviewUrl(deps.publicUrl, repo, issue)),
             `Cost: $${costUsd.toFixed(4)}`,
           ]

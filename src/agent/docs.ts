@@ -116,6 +116,9 @@ export type Note = {
   files?: StoredFile[];
 };
 
+/** Stands in for the text of a bare `--review`, which asks for no changes. */
+export const REVIEW_ONLY = "Have the change reviewed as it is. Make no changes before the review.";
+
 /** Kept apart from `IssueState` so the pipeline's patches and the server's note writes never clobber each other. */
 export const IssueNotes = defineDoc<{ items: Note[] }>({
   kind: "app.issueNotes",
@@ -127,8 +130,8 @@ export const IssueNotes = defineDoc<{ items: Note[] }>({
   checkpointWhen: () => false,
 });
 
-/** The agent's draft replies to review comments, which `report` posts after pushing; `postedAt` also settles a skipped one. */
-export type ReviewReply = { commentId: number; body: string; postedAt: string | null };
+/** The agent's draft replies to review comments, which `report` posts after pushing. `postedAt` also settles a `skipped` one. */
+export type ReviewReply = { commentId: number; body: string; postedAt: string | null; skipped?: boolean };
 
 export const ReviewReplies = defineDoc<{ items: ReviewReply[] }>({
   kind: "app.reviewReplies",

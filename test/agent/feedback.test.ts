@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { describe, expect, it } from "vitest";
 import { PNG_BYTES } from "../fakes/github.ts";
-import { NO_CHANGES_STATUS } from "../../src/agent/tasks/status.ts";
+import { ANSWERED_STATUS, NO_CHANGES_STATUS, PUSHED_STATUS } from "../../src/agent/tasks/status.ts";
 import {
   autopilot,
   commentFeedback,
@@ -131,6 +131,86 @@ describe("PR feedback", () => {
     });
   });
 
+  it.each([
+    { name: "on its own", request: "Why a text file?", headline: ANSWERED_STATUS },
+    { name: "with a change request", request: "Why a text file? Also add docs.txt", headline: PUSHED_STATUS },
+  ])("answers a question from a PR comment in the status comment, asked $name", async ({ request, headline }) => {
+    const world = createWorld({ dir });
+    const answer = "Because the issue asks for one.";
+    autopilot(world.faux, (messages) => {
+      if (textOf(messages.at(-1)).includes("Also add docs.txt")) return commitFile("docs.txt", "docs");
+      return messages.some((m) => textOf(m).includes("Why a text file?")) ? fauxAssistantMessage(answer) : undefined;
+    });
+    const { harness, service, pr } = await finishedRun(world);
+
+    await service.feedback(commentFeedback(pr, 5, request));
+    expect((await pipelineResult(harness, 1)).status).toBe("completed");
+
+    expect(status(world, pr)).toContain(`\n${headline}\n\n${answer}\n\nCost: `);
+  });
+
+  it.each([
+    { from: "a PR comment", shown: "\n\nIt is simplest." },
+    { from: "a review without inline comments", shown: "\n\nIt is simplest." },
+    { from: "the run page", shown: "" },
+  ])(
+    "shows the final reply on the PR after inline replies only for GitHub questions: $from",
+    async ({ from, shown }) => {
+      const world = createWorld({ dir });
+      autopilot(world.faux, (messages) => {
+        if (messages.some((m) => textOf(m).includes("Why a text file?")))
+          return fauxAssistantMessage("It is simplest.");
+        return messages.some((m) => textOf(m).includes("<review>")) ? replyToReview(messages, "Answered.") : undefined;
+      });
+      const { harness, service, pr } = await finishedRun(world);
+      const { reviewId } = world.github.addReview(REPO, pr, {
+        reviewer: "owner",
+        state: "commented",
+        body: "/mike",
+        comments: [{ path: "hello.txt", line: 1, body: "Why?" }],
+      });
+
+      const ask = async () => {
+        const question = "Why a text file?";
+        if (from === "the run page") return service.message({ repo: REPO, issue: 1, id: randomUUID(), text: question });
+
+        if (from === "a PR comment") return service.feedback(commentFeedback(pr, 5, question));
+
+        const second = world.github.addReview(REPO, pr, {
+          reviewer: "owner",
+          state: "commented",
+          body: `/mike ${question}`,
+          comments: [],
+        });
+        return service.feedback(reviewFeedback(pr, second.reviewId, question));
+      };
+      const request = world.github.requestReview.bind(world.github);
+      world.github.requestReview = async (...args) => {
+        if (world.github.reviewRequests.length === 0) await ask();
+        return request(...args);
+      };
+
+      await service.feedback(reviewFeedback(pr, reviewId));
+      expect((await pipelineResult(harness, 1)).status).toBe("completed");
+
+      expect(JSON.stringify(await service.transcript(REPO, 1))).toContain("It is simplest.");
+      expect(status(world, pr)).toContain(`${NO_CHANGES_STATUS}${shown}\n\nCost: `);
+    },
+  );
+
+  it("answers a question asked on the issue of an open PR there", async () => {
+    const world = createWorld({ dir });
+    autopilot(world.faux, (messages) =>
+      textOf(messages.at(-1)).includes("Why a text file?") ? fauxAssistantMessage("It is simplest.") : undefined,
+    );
+    const { harness, service } = await finishedRun(world);
+
+    await service.start(startAction(1, "comment-2", "Why a text file?"));
+    expect((await pipelineResult(harness, 1)).status).toBe("completed");
+
+    expect(status(world)).toMatch(/Pull request: \S+\n\nIt is simplest\.\n\nCost: /);
+  });
+
   it("steers feedback that arrives during a live run into it", async () => {
     const sleepCall = fauxAssistantMessage(fauxToolCall("bash", { command: "sleep 3" }), { stopReason: "toolUse" });
     const world = createWorld({ dir });
@@ -173,7 +253,7 @@ describe("PR feedback", () => {
     expect((await pipelineResult(harness, 1)).status).toBe("completed");
 
     expect(readFileSync(checksLog, "utf8")).toBe("run\n");
-    expect(status(world, pr)).toContain(NO_CHANGES_STATUS);
+    expect(status(world, pr)).toContain(`${NO_CHANGES_STATUS}\n\nCost: `);
     expect(world.github.reviewCommentsOn(REPO, pr)).toHaveLength(2);
   });
 

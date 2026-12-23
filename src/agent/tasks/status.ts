@@ -7,6 +7,9 @@ import type { PipelineDeps, PipelineInput, Rt } from "./types.ts";
 export const STATUS_MARKER = "agent-status";
 export const WORKING_STATUS = "Working on this. Comment `/mike stop` to abort.";
 export const NO_CHANGES_STATUS = "No code changes, see replies.";
+/** For a round whose answer is in the status comment itself. */
+export const ANSWERED_STATUS = "No code changes.";
+export const PUSHED_STATUS = "Done. Pushed the changes.";
 
 /**
  * Upserts the run's status comment on `statusOn`, the issue when null, ending it with the run's page link when

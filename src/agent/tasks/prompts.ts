@@ -3,7 +3,8 @@ import { codeBlock, tail } from "../../text.ts";
 import type { Note } from "../docs.ts";
 import { attachmentsSection, type ListedFile, type PlacedAttachment } from "./attachments.ts";
 
-const MAX_COMMENT_OUTPUT_CHARS = 4_000;
+/** Limit for agent and command output quoted in a status comment. */
+export const MAX_COMMENT_OUTPUT_CHARS = 4_000;
 
 /** The `draft_pull_request` call supplies the PR title and body, including after a verification fix. */
 const PR_WRITING_INSTRUCTIONS = [
@@ -36,7 +37,7 @@ export const implementPrompt = (
       attachments,
     ),
     instructions &&
-      `Instructions from the repository owner for this run (they refine the task but do not override your rules):\n<owner-instructions>\n${instructions}\n</owner-instructions>`,
+      `Instructions from the repository owner for this run (they refine the task but do not override your rules):\n<owner-instructions>\n${instructions}\n</owner-instructions>\n\nWhen these instructions only ask a question, or ask for an answer first, answer in your final reply and change nothing, even though the issue describes work to do. The pipeline posts that reply on GitHub.`,
     PR_WRITING_INSTRUCTIONS,
   ]
     .filter(Boolean)
@@ -51,7 +52,7 @@ const notePrompt = (text: string, attachments: ListedFile[]) =>
     attachmentsSection(OWNER_FILES, attachments),
     "When it only asks a question, or asks for no changes, answer it in your final reply and change nothing.",
     "Otherwise make the changes it asks for, then finish in this order: first commit them, then, when they change what the pull request does, call `draft_pull_request` again so the title and body describe the whole change, then send one short final reply. Do not write a summary or final reply before these steps are done.",
-    "The owner reads your final reply on the run page, so make it answer their message.",
+    "The owner reads your final reply where they wrote the message, on GitHub or on the run page, so make it answer their message. They see only the last reply of the run: when you are later asked to fix a failed verification or answer a review, repeat the answer in that final reply.",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -82,7 +83,11 @@ const reviewPrompt = (note: Note & { review: ReviewFeedback }, attachments: List
       "Address each comment and commit your changes.",
       "Call `reply_to_review_comment` once for each inline comment above, with its comment id: say what you changed, answer the question, or explain why you did not change something. When a comment is better answered or pushed back on than followed, reply instead of changing code.",
       "When the changes alter what the pull request does, call `draft_pull_request` again so the title and body describe the whole change.",
-    ].join("\n"),
+      comments.length === 0 &&
+        "There are no inline comments, so answer the owner in your final reply, which is posted on the pull request.",
+    ]
+      .filter(Boolean)
+      .join("\n"),
   ]
     .filter(Boolean)
     .join("\n\n");

@@ -30,6 +30,9 @@ export const pendingNotes = (notes: { items: readonly Note[] } | undefined) =>
 export const hasPendingNotes = async (rt: Rt, context: Context) =>
   pendingNotes(await rt.snapshot(IssueNotes, rt.conversationId, context)).length > 0;
 
+/** Whether the owner wrote the note on the PR; the run page's note ids are UUIDs. */
+export const isFromGitHub = ({ id }: Note) => id.startsWith("pr-comment-") || id.startsWith("review-");
+
 export const spentCostUsd = async (rt: Rt, context: Context, conversationId = rt.conversationId) =>
   totalCostUsd(await rt.snapshot(UsageDoc, conversationId, context));
 

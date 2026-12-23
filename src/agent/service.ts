@@ -26,6 +26,7 @@ import {
   IssueState,
   type IssueStateValue,
   type Note,
+  REVIEW_ONLY,
 } from "./docs.ts";
 import type { AgentDeps } from "./harness.ts";
 import { createMutex } from "./mutex.ts";
@@ -47,9 +48,6 @@ const INSTRUCTIONS = [
   "Add or update tests only where the repository already has them; there, a bug fix gets a test that fails without the fix. Never set up a test framework, test config or test scripts in a project that has no tests, unless the issue or the repository owner asks for tests.",
   "Never make a check pass by weakening, skipping or deleting tests, or by loosening lint, type or test configuration. Fix the cause instead.",
 ].join("\n");
-
-/** Stands in for the text of a bare `--review`, which asks for no changes. */
-const REVIEW_ONLY = "Have the change reviewed as it is. Make no changes before the review.";
 
 const HISTORY_PAGE = 200;
 
