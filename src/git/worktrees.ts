@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { type ExecutionEnv, getOrThrow } from "@earendil-works/pi-durable/env";
-import { issueOfBranch, legacyBranchName, type Worktrees } from "../contracts.ts";
+import { issueOfBranch, legacyBranchName, restartBranchName, type Worktrees } from "../contracts.ts";
 import { MAX_ATTACHMENT_BYTES } from "../github/attachments.ts";
 
 const execFileAsync = promisify(execFile);
@@ -173,6 +173,27 @@ export function createWorktrees(opts: {
       await createDir(dirname(file));
       getOrThrow(await workspace.writeFile(file, bytes, ctx));
     },
+
+    availableBranch: (repo, issue, branch) =>
+      withLock(repo, async () => {
+        const bare = barePath(repo);
+        const listHeads = ["for-each-ref", "--format=%(refname)", "refs/heads/"];
+
+        // Never clones: a new clone copies the remote's branches, which a rerun would mistake for local work.
+        const cloned = await exists(join(bare, "HEAD"));
+        const local = cloned ? (await git(bare, listHeads)).split("\n") : [];
+
+        if (local.includes(`refs/heads/${branch}`) || (await exists(worktreePath(repo, issue)))) return branch;
+
+        await fetchMirror(repo);
+        const remote = (await mirrorGit(mirrorPath(repo), listHeads)).split("\n");
+
+        const taken = new Set([...local, ...remote]);
+        let name = branch;
+        for (let n = 2; taken.has(`refs/heads/${name}`); n++) name = restartBranchName(issue, branch, n);
+
+        return name;
+      }),
 
     prepare: (repo, issue, { branch, openPr, defaultBranch }) =>
       withLock(repo, async () => {

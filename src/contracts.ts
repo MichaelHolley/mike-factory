@@ -3,6 +3,9 @@ import type { AgentReview, PrState, RunStatus, TranscriptItem } from "./runStatu
 export const branchName = (issue: number, slug: string) => `mike/${issue}-${slug}`;
 /** Branch of conversations started before branches were named by the model. */
 export const legacyBranchName = (issue: number) => `agent/issue-${issue}`;
+/** The `n`th name for a restart of the issue whose `branch` is taken. A suffixed legacy name would no longer map to its issue. */
+export const restartBranchName = (issue: number, branch: string, n: number) =>
+  branch === legacyBranchName(issue) ? branchName(issue, `restart-${n}`) : `${branch}-${n}`;
 export const issueKey = (owner: string, repo: string, issue: number) => `${owner}/${repo}#${issue}`;
 
 const BRANCH_SLUG_MAX = 40;
@@ -168,6 +171,11 @@ export interface Worktrees {
   attachment(repo: string, issue: number, path: string): Promise<Uint8Array | undefined>;
   /** Writes `<folder>/<name>` in the issue's attachments, replacing any file there; throws for any other path. */
   storeAttachment(repo: string, issue: number, path: string, bytes: Uint8Array): Promise<void>;
+  /**
+   * The branch a run without an open PR works on: `branch` itself while the issue has a local copy or the remote has no
+   * such branch, otherwise an unused name of the same issue, since a push to the old one would be rejected.
+   */
+  availableBranch(repo: string, issue: number, branch: string): Promise<string>;
   /**
    * Idempotent: create, or reuse the existing path or branch, and refresh `origin/*` either way. A new branch starts from
    * its remote copy only with `openPr`, otherwise from `defaultBranch`.

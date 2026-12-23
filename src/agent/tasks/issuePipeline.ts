@@ -79,17 +79,26 @@ export function createIssuePipeline(deps: PipelineDeps) {
     return settings;
   };
 
-  /** Committed before the worktree exists, so a rerun after a crash reuses the name instead of asking again. */
-  const newBranch = async (rt: Rt, context: Context, repo: string, issue: number) => {
-    const branch = branchName(issue, await nameBranch(await github.getIssue(repo, issue)));
+  /**
+   * The issue's branch, renamed when only the remote still has it, as after a closed PR. Committed before the worktree
+   * exists, so a rerun after a crash reuses the name.
+   */
+  const chooseBranch = async (rt: Rt, context: Context, repo: string, issue: number, current?: string) => {
+    const named = current || branchName(issue, await nameBranch(await github.getIssue(repo, issue)));
 
-    await rt.commit(async (tx) => {
-      (await tx.doc(IssueState, rt.conversationId)).branch = branch;
-      return undefined;
-    }, context);
+    const openPr = (await github.findOpenPr(repo, named)) !== undefined;
+    const branch = openPr ? named : await worktrees.availableBranch(repo, issue, named);
 
-    log("branch named", { repo, issue, branch });
-    return branch;
+    if (branch !== current) {
+      await rt.commit(async (tx) => {
+        (await tx.doc(IssueState, rt.conversationId)).branch = branch;
+        return undefined;
+      }, context);
+
+      log("branch named", { repo, issue, branch });
+    }
+
+    return { branch, openPr };
   };
 
   /** With `reviseOnNotes`, a note that is still pending at commit time sends the run to `revise` instead. */
@@ -165,10 +174,9 @@ export function createIssuePipeline(deps: PipelineDeps) {
         const { repo, issue } = task.input;
 
         const state = await rt.snapshot(IssueState, rt.conversationId, context);
-        const branch = state?.branch || (await newBranch(rt, context, repo, issue));
+        const { branch, openPr } = await chooseBranch(rt, context, repo, issue, state?.branch);
         const defaultBranch = state?.settings?.defaultBranch ?? (await github.defaultBranch(repo));
 
-        const openPr = (await github.findOpenPr(repo, branch)) !== undefined;
         const worktree = await worktrees.prepare(repo, issue, { branch, openPr, defaultBranch });
         await reviews.undoReview(rt, context, task.input, worktree);
 
