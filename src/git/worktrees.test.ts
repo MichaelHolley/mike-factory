@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { Connection, localDaemon, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { branchName } from "../contracts.ts";
+import { branchName, issueOfBranch } from "../contracts.ts";
 import { createWorktrees } from "./worktrees.ts";
 
 const run = promisify(execFile);
@@ -197,6 +197,28 @@ describe("createWorktrees", () => {
     const closed = await worktrees.prepare(repo, 2, { branch: branch(2), openPr: false, defaultBranch: "main" });
     expect(await git(open.path, "rev-parse", "HEAD")).toBe(await git(seed, "rev-parse", "HEAD"));
     expect(await git(closed.path, "rev-parse", "HEAD")).toBe(main);
+  });
+
+  it("renames a branch only the remote has, and keeps one with a local copy", async () => {
+    const pushRemote = (...names: string[]) => git(seed, "push", remote, ...names.map((name) => `main:${name}`));
+
+    await worktrees.prepare(repo, 1, { branch: branch(1), openPr: false, defaultBranch: "main" });
+    await pushRemote(branch(1), branch(2), `${branch(2)}-2`, "agent/issue-3");
+
+    expect(await worktrees.availableBranch(repo, 1, branch(1))).toBe(branch(1));
+    expect(await worktrees.availableBranch(repo, 2, branch(2))).toBe(`${branch(2)}-3`);
+    expect(await worktrees.availableBranch(repo, 4, branch(4))).toBe(branch(4));
+
+    const legacy = await worktrees.availableBranch(repo, 3, "agent/issue-3");
+    expect(legacy).not.toBe("agent/issue-3");
+    expect(issueOfBranch(legacy)).toBe(3);
+  });
+
+  it("renames a remote branch the same way again when the first clone never happened", async () => {
+    await git(seed, "push", remote, `main:${branch(1)}`);
+
+    expect(await worktrees.availableBranch(repo, 1, branch(1))).toBe(`${branch(1)}-2`);
+    expect(await worktrees.availableBranch(repo, 1, branch(1))).toBe(`${branch(1)}-2`);
   });
 
   it("fetches through the mirror from a clone whose origin points elsewhere", async () => {
