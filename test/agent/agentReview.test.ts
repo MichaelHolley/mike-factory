@@ -287,6 +287,49 @@ describe("agent review", () => {
     expect(followUpContext.filter((text) => text.includes("The findings are still open."))).toHaveLength(1);
   });
 
+  it.each([
+    { name: "of the reviewed commit", late: false, shown: "It is simplest." },
+    { name: "to a question asked after the drop", late: true, shown: "As late.txt says." },
+  ])("shows the answer $name when the work on the findings was dropped", async ({ late, shown }) => {
+    const world = createWorld({
+      dir,
+      repo: { checks: ["test ! -e handled.txt"] },
+      config: { maxFixAttempts: 0 },
+    });
+    let findings: object[] = [];
+    autopilot(
+      world.faux,
+      (messages) => {
+        const asked = (text: string) => messages.some((message) => textOf(message).includes(text));
+        if (asked("And later?")) return fauxAssistantMessage("As late.txt says.");
+        if (textOf(messages.at(-1)).includes("<agent-review>")) return commitFile("handled.txt", "broken");
+        if (asked("<agent-review>")) return fauxAssistantMessage("Renamed it.");
+        return asked("Why a text file?") ? fauxAssistantMessage("It is simplest.") : undefined;
+      },
+      () => submitReview("Reviewed.", findings),
+    );
+    const { harness, service } = await launch(world);
+    await service.start(startAction(1, "comment-1"));
+    expect((await pipelineResult(harness, 1)).status).toBe("completed");
+    findings = [{ severity: "minor", title: "Odd name", body: "Rename it." }];
+    const pr = world.github.prs[0]!.number;
+    const request = world.github.requestReview.bind(world.github);
+    world.github.requestReview = async (...args) => {
+      if (late && world.github.reviewRequests.length === 0)
+        await service.feedback(commentFeedback(pr, 6, "And later?"));
+      return request(...args);
+    };
+
+    await service.feedback({ ...commentFeedback(pr, 5, "Why a text file?"), agentReview: true });
+    expect((await pipelineResult(harness, 1)).status).toBe("completed");
+
+    expect((await reviewsOf(service)).at(-1)).toMatchObject({
+      status: "done",
+      error: expect.stringContaining("still fails"),
+    });
+    expect(status(world, pr)).toContain(`\n\n${shown}\n\nAgent review: 1 finding, 1 unanswered`);
+  });
+
   it("fails instead of dropping an owner message that came in with the findings", async () => {
     const world = createWorld({ dir, repo: { checks: ["test ! -e late.txt"] }, config: { maxFixAttempts: 0 } });
     let reviewing = false;

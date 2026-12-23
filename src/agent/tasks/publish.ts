@@ -5,7 +5,8 @@ import { lastAssistantText } from "../extensions/guards.ts";
 import { closingRef, CONVENTIONAL_TITLE, NO_CHECKS_NOTE, prBodyLimit } from "../extensions/pull-request.ts";
 import { runUrl } from "../runUrl.ts";
 import { MAX_COMMENT_OUTPUT_CHARS } from "./prompts.ts";
-import type { CrashOnce, Log, PipelineDeps, PipelineInput, Rt, Run } from "./types.ts";
+import { isFromGitHub, reviewsOf } from "./runState.ts";
+import type { CrashOnce, Log, PipelineDeps, PipelineInput, Rt } from "./types.ts";
 
 /** The pull request's title and body, and the agent's replies to review comments. */
 export function createPublishing(
@@ -15,18 +16,39 @@ export function createPublishing(
 ) {
   const { github, worktrees } = deps;
 
+  /**
+   * The agent's last reply about the published work. When `publishReviewed` dropped the agent's answers to a review's
+   * findings, that is the reply from before the review, unless a later message sent the run on from there.
+   */
+  const finalReply = async (rt: Rt, context: Context, { requestId }: Pick<PipelineInput, "requestId">) => {
+    const { messages } = await rt.context(rt.conversationId, context);
+    const notes = (await rt.snapshot(IssueNotes, rt.conversationId, context))?.items ?? [];
+    const review = (await reviewsOf(rt, context)).findLast((item) => item.requestId === requestId);
+
+    // Only `publishReviewed` leaves an error on a review that is done.
+    if (review?.status !== "done" || !review.error) return lastAssistantText(messages);
+
+    if (notes.some(({ deliveredAt }) => deliveredAt && deliveredAt > review.startedAt))
+      return lastAssistantText(messages);
+
+    const reviewedAt = Date.parse(review.startedAt);
+
+    return lastAssistantText(messages.filter(({ timestamp }) => timestamp < reviewedAt));
+  };
+
   /** Title and body for creating or updating the PR, from the agent's draft or, failing that, its commit and reply. */
   const prContent = async (
     rt: Rt,
     context: Context,
-    { repo, issue }: Run,
+    input: PipelineInput,
     state: IssueStateValue | undefined,
     settings: RunSettings,
   ) => {
+    const { repo, issue } = input;
     const subject = state?.prTitle ?? (await worktrees.latestCommitSubject(repo, issue, state?.branch ?? ""));
     const title = CONVENTIONAL_TITLE.test(subject) ? subject : `chore: ${(await github.getIssue(repo, issue)).title}`;
 
-    const body = state?.prBody ?? lastAssistantText((await rt.context(rt.conversationId, context)).messages);
+    const body = state?.prBody ?? (await finalReply(rt, context, input));
 
     const note = settings.checks.length > 0 ? "" : `${NO_CHECKS_NOTE}\n\n`;
     const link = runUrl(deps.publicUrl, repo, issue);
@@ -73,7 +95,7 @@ export function createPublishing(
   const answersOf = async (
     rt: Rt,
     context: Context,
-    { instructions }: PipelineInput,
+    input: PipelineInput,
     state: IssueStateValue | undefined,
     unchanged: boolean,
   ) => {
@@ -84,18 +106,16 @@ export function createPublishing(
     const inline = replies.some(({ postedAt, skipped }) => postedAt && postedAt >= startedAt && !skipped);
 
     const asked = notes.filter(
-      ({ deliveredAt, text }) => deliveredAt && deliveredAt >= startedAt && text !== REVIEW_ONLY,
+      (note) => isFromGitHub(note) && note.deliveredAt && note.deliveredAt >= startedAt && note.text !== REVIEW_ONLY,
     );
 
-    // Plain messages are answered in the final reply, even when a review in the same run got inline replies.
-    const answersPr = asked.some(({ review }) => !inline || !review);
-    const answersIssue = unchanged && instructions !== "";
+    // Without inline comments, the answer is in the final reply, even when another review in the run got inline replies.
+    const answersPr = asked.some(({ review }) => !inline || !review?.comments.length);
+    const answersIssue = unchanged && input.instructions !== "";
 
     if (!(state?.statusOn ? answersPr : answersIssue)) return { inline, text: "" };
 
-    const { messages } = await rt.context(rt.conversationId, context);
-
-    return { inline, text: tail(lastAssistantText(messages), MAX_COMMENT_OUTPUT_CHARS) };
+    return { inline, text: tail(await finalReply(rt, context, input), MAX_COMMENT_OUTPUT_CHARS) };
   };
 
   return { prContent, postReplies, answersOf };

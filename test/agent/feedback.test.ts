@@ -149,30 +149,54 @@ describe("PR feedback", () => {
     expect(status(world, pr)).toContain(`\n${headline}\n\n${answer}\n\nCost: `);
   });
 
-  it("shows the answer to a comment that arrives after the round's inline replies were posted", async () => {
-    const world = createWorld({ dir });
-    autopilot(world.faux, (messages) => {
-      if (messages.some((m) => textOf(m).includes("Why a text file?"))) return fauxAssistantMessage("It is simplest.");
-      return messages.some((m) => textOf(m).includes("<review>")) ? replyToReview(messages, "Answered.") : undefined;
-    });
-    const { harness, service, pr } = await finishedRun(world);
-    const { reviewId } = world.github.addReview(REPO, pr, {
-      reviewer: "owner",
-      state: "commented",
-      body: "/mike",
-      comments: [{ path: "hello.txt", line: 1, body: "Why?" }],
-    });
-    const request = world.github.requestReview.bind(world.github);
-    world.github.requestReview = async (...args) => {
-      if (world.github.reviewRequests.length === 0) await service.feedback(commentFeedback(pr, 5, "Why a text file?"));
-      return request(...args);
-    };
+  it.each([
+    { from: "a PR comment", shown: "\n\nIt is simplest." },
+    { from: "a review without inline comments", shown: "\n\nIt is simplest." },
+    { from: "the run page", shown: "" },
+  ])(
+    "shows the final reply on the PR after inline replies only for GitHub questions: $from",
+    async ({ from, shown }) => {
+      const world = createWorld({ dir });
+      autopilot(world.faux, (messages) => {
+        if (messages.some((m) => textOf(m).includes("Why a text file?")))
+          return fauxAssistantMessage("It is simplest.");
+        return messages.some((m) => textOf(m).includes("<review>")) ? replyToReview(messages, "Answered.") : undefined;
+      });
+      const { harness, service, pr } = await finishedRun(world);
+      const { reviewId } = world.github.addReview(REPO, pr, {
+        reviewer: "owner",
+        state: "commented",
+        body: "/mike",
+        comments: [{ path: "hello.txt", line: 1, body: "Why?" }],
+      });
 
-    await service.feedback(reviewFeedback(pr, reviewId));
-    expect((await pipelineResult(harness, 1)).status).toBe("completed");
+      const ask = async () => {
+        const question = "Why a text file?";
+        if (from === "the run page") return service.message({ repo: REPO, issue: 1, id: randomUUID(), text: question });
 
-    expect(status(world, pr)).toContain(`${NO_CHANGES_STATUS}\n\nIt is simplest.\n\nCost: `);
-  });
+        if (from === "a PR comment") return service.feedback(commentFeedback(pr, 5, question));
+
+        const second = world.github.addReview(REPO, pr, {
+          reviewer: "owner",
+          state: "commented",
+          body: `/mike ${question}`,
+          comments: [],
+        });
+        return service.feedback(reviewFeedback(pr, second.reviewId, question));
+      };
+      const request = world.github.requestReview.bind(world.github);
+      world.github.requestReview = async (...args) => {
+        if (world.github.reviewRequests.length === 0) await ask();
+        return request(...args);
+      };
+
+      await service.feedback(reviewFeedback(pr, reviewId));
+      expect((await pipelineResult(harness, 1)).status).toBe("completed");
+
+      expect(JSON.stringify(await service.transcript(REPO, 1))).toContain("It is simplest.");
+      expect(status(world, pr)).toContain(`${NO_CHANGES_STATUS}${shown}\n\nCost: `);
+    },
+  );
 
   it("answers a question asked on the issue of an open PR there", async () => {
     const world = createWorld({ dir });
