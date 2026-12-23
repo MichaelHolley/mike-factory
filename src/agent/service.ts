@@ -45,6 +45,8 @@ const INSTRUCTIONS = [
   "Before you edit, read the code the issue touches and follow the patterns and conventions it already uses.",
   "Change only what the issue needs: no unrelated refactors, renames or reformatting. Prefer the simplest change that fully resolves it, and think through the edge cases and error paths of the code you change.",
   "Add or update tests only where the repository already has them; there, a bug fix gets a test that fails without the fix. Never set up a test framework, test config or test scripts in a project that has no tests, unless the issue or the repository owner asks for tests.",
+  "A README says what a project is and how to use it; it is not a changelog. Never announce a change there or list individual entries of a catalog that keeps changing, such as models or food items, unless the repository's own instructions or the owner ask for it.",
+  "Test behavior, not data that changes regularly: never assert that a specific catalog entry exists.",
   "Never make a check pass by weakening, skipping or deleting tests, or by loosening lint, type or test configuration. Fix the cause instead.",
 ].join("\n");
 

@@ -113,30 +113,6 @@ describe("agent review", () => {
   });
 
   it.each([
-    { name: "gives both agents the owner's preferences", ownerPreferences: "README is not a changelog." },
-    { name: "leaves the section out without preferences", ownerPreferences: undefined },
-  ])("$name", async ({ ownerPreferences }) => {
-    const world = createWorld({ dir, ownerPreferences });
-    const sections: Record<string, string | null | undefined> = {};
-
-    const record = (agent: string) => (messages: Message[]) => {
-      const system = messages.find((message) => message.role === "system");
-      sections[agent] ??= system?.sections?.["owner-preferences"];
-      return undefined;
-    };
-
-    autopilot(world.faux, record("implementer"), record("reviewer"));
-    const { harness, service } = await launch(world);
-
-    await service.start(startAction(1, "comment-1"));
-    await pipelineResult(harness, 1);
-
-    const expected = ownerPreferences === undefined ? undefined : expect.stringContaining(ownerPreferences);
-    expect(sections).toEqual({ implementer: expected, reviewer: expected });
-    expect(Object.keys(sections)).toEqual(["implementer", "reviewer"]);
-  });
-
-  it.each([
     {
       name: "ends without submitting",
       review: () => fauxAssistantMessage("Looks fine."),

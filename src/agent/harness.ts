@@ -20,8 +20,6 @@ export interface AgentDeps {
   maxConcurrent?: number;
   publicUrl?: string;
   skills?: readonly Skill[];
-  /** Markdown that every agent gets in its system prompt, in every repo. */
-  ownerPreferences?: string;
   /** Names a new conversation's branch; defaults to a slug of the issue title. */
   nameBranch?: BranchNamer;
 }

@@ -33,8 +33,6 @@ Branches are named `mike/<issue>-<slug>`, with the slug written from the issue b
 
 To give the agent repo-specific instructions, commit an `AGENTS.md` at the root of the target repo; the agent gets it in its system prompt on every run.
 
-For preferences that apply in every repo, set `OWNER_INSTRUCTIONS_FILE` to a Markdown file. The implementing agent and the reviewer both get it in their system prompt; a repo's own instructions win when they conflict. In Docker, mount it into the `server` container only, for example `./owner-instructions.md:/config/owner-instructions.md:ro`, readable by the container's user. The file is read at startup, so restart the server after editing it. Its content goes to the model provider, so keep secrets out.
-
 ## GitHub App
 
 Create the app under your account and install it on selected repositories; installing it opts a repo in.

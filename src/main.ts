@@ -8,7 +8,6 @@ import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { createBranchNamer, titleBranchNamer } from "./agent/branchNamer.ts";
 import { openAgentHarness } from "./agent/harness.ts";
-import { loadOwnerPreferences } from "./agent/extensions/repo-context.ts";
 import { loadSkills, SKILLS_DIR } from "./agent/extensions/skills.ts";
 import { DEFAULT_MAX_CONCURRENT } from "./agent/tasks/issuePipeline.ts";
 import { loadFactoryConfig } from "./config.ts";
@@ -54,7 +53,6 @@ async function main() {
   const factoryConfig = loadFactoryConfig(process.env);
 
   const skills = await loadSkills(SKILLS_DIR);
-  const ownerPreferences = await loadOwnerPreferences(process.env.OWNER_INSTRUCTIONS_FILE);
 
   const dataDir = process.env.DATA_DIR ?? "/data";
   const mirrorDir = process.env.MIRRORS_DIR ?? join(dataDir, "mirrors");
@@ -121,7 +119,6 @@ async function main() {
         maxConcurrent,
         publicUrl,
         skills,
-        ownerPreferences,
         nameBranch,
       },
       crashAt: process.env.CRASH_AT,

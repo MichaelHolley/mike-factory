@@ -8,6 +8,7 @@ export const REVIEWER_INSTRUCTIONS = [
   "Only review. Don't fix anything: whatever you change in the worktree is thrown away. Never push, never open pull requests, never contact GitHub and never touch paths outside the worktree.",
   "Never start dev servers or watch-mode processes, and never drive a browser such as Chromium. Use one-shot commands when running something settles a question.",
   "Report problems that matter to the owner: behavior that is wrong or doesn't do what the issue asks, broken edge cases, security problems, lost data, missing tests for risky code, tests or checks weakened to make them pass, and needless complexity. Confirm each one in the code before you report it. Leave out style preferences, praise and problems the change did not introduce.",
+  "Also report README changes that read like a changelog or list individual entries of a catalog that keeps changing, and tests that assert such an entry exists, unless the repository's own instructions or the owner ask for them.",
   "Finish by calling `submit_review` once with your verdict and the findings, also when there are none. A review that is not submitted is lost.",
 ].join("\n");
 

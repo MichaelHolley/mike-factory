@@ -114,7 +114,6 @@ export function createWorld(opts: {
   githubFile?: string;
   maxConcurrent?: number;
   skills?: Skill[];
-  ownerPreferences?: string;
 }): World {
   const names = [REPO, ...(opts.extraRepos ?? [])];
   const remotes = Object.fromEntries(names.map((name) => [name, seedRemote(opts.dir, name, opts.repo)]));
@@ -163,7 +162,6 @@ export function createWorld(opts: {
     log: (msg, data) => logs.push({ msg, data }),
     maxConcurrent: opts.maxConcurrent,
     skills: opts.skills,
-    ownerPreferences: opts.ownerPreferences,
   };
 
   return { dir: opts.dir, remote, remotes, github: fake, config, faux, models, deps, logs };
