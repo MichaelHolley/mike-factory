@@ -18,7 +18,7 @@ const REVIEWER_TOOLS = new Set(["read", "bash", "get_issue", "list_issue_comment
 export function createAgentRegistry(deps: AgentDeps, opts: { crashAt?: string; abortTask: (id: TaskId) => void }) {
   const agentExtensions = [
     createCodingTools({ images: checkedImages() }),
-    createRepoContext(deps.config.owner),
+    createRepoContext(deps.config.owner, deps.ownerPreferences),
     createSkills(deps.skills ?? []),
     createGithubTools(deps.github),
     createPullRequestTools(deps.publicUrl),
