@@ -10,6 +10,7 @@ import {
   createWorld,
   ctx,
   git,
+  issueStateOf,
   pipelineResult,
   REPO,
   startAction,
@@ -65,6 +66,38 @@ describe("pull request lifecycle", () => {
     expect((await pipelineResult(harness, 1)).status).toBe("completed");
 
     expect(world.github.prs).toHaveLength(2);
+    expect((await service.status())[0]).toMatchObject({ prUrl: world.github.prs[1]!.url, phase: "review" });
+  });
+
+  it("opens a second PR on a new branch after the first closed and left its remote branch", async () => {
+    const world = createWorld({ dir });
+    autopilot(world.faux, (messages) =>
+      textOf(messages.at(-1)).includes("start over") ? commitFile("second.txt", "second") : undefined,
+    );
+    const { harness, service } = await launch(world);
+    await service.start(startAction(1, "comment-1"));
+    await pipelineResult(harness, 1);
+    const oldHead = git(world.remote, "rev-parse", "mike/1-add-hello");
+
+    world.github.prs[0]!.state = "closed";
+    await service.prState({ kind: "pr-state", repo: REPO, issue: 1, branch: "mike/1-add-hello", state: "closed" });
+
+    const { prepare } = world.deps.worktrees;
+    const storedBranches: (string | undefined)[] = [];
+    vi.spyOn(world.deps.worktrees, "prepare").mockImplementation(async (...args) => {
+      storedBranches.push((await issueStateOf(harness, 1))?.branch);
+      return prepare(...args);
+    });
+
+    await service.start(startAction(1, "comment-2", "start over"));
+    expect((await pipelineResult(harness, 1)).status).toBe("completed");
+
+    expect(storedBranches).toEqual(["mike/1-add-hello-2"]);
+    expect(world.github.prs.map(({ head, state }) => `${head}:${state}`)).toEqual([
+      "mike/1-add-hello:closed",
+      "mike/1-add-hello-2:open",
+    ]);
+    expect(git(world.remote, "rev-parse", "mike/1-add-hello")).toBe(oldHead);
     expect((await service.status())[0]).toMatchObject({ prUrl: world.github.prs[1]!.url, phase: "review" });
   });
 
