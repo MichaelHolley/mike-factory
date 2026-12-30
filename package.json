@@ -15,22 +15,22 @@
     "format:check": "oxfmt --check"
   },
   "dependencies": {
-    "@earendil-works/chord": "1.10.0",
-    "@earendil-works/pi-ai": "1.10.0",
-    "@earendil-works/pi-durable": "1.10.0",
-    "@earendil-works/pi-env": "1.10.0",
-    "@earendil-works/pi-schema": "1.10.0",
-    "@hono/node-server": "2.1.13",
+    "@earendil-works/chord": "1.12.0",
+    "@earendil-works/pi-ai": "1.12.0",
+    "@earendil-works/pi-durable": "1.12.0",
+    "@earendil-works/pi-env": "1.12.0",
+    "@earendil-works/pi-schema": "1.12.0",
+    "@hono/node-server": "2.2.0",
     "@octokit/app": "16.1.5",
     "@octokit/core": "7.0.8",
     "@octokit/webhooks": "14.4.0",
-    "hono": "5.0.3",
+    "hono": "5.0.6",
     "yaml": "2.9.1"
   },
   "devDependencies": {
     "@types/node": "^24.19.5",
-    "oxfmt": "^0.83.0",
-    "oxlint": "^1.98.0",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
